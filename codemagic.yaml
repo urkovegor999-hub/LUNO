@@ -12,63 +12,119 @@ workflows:
       - name: Check Supabase configuration
         script: |
           set -e
+
           if [ -z "${SUPABASE_URL:-}" ]; then
             echo "ERROR: SUPABASE_URL is missing"
             exit 1
           fi
+
           if [ -z "${SUPABASE_ANON_KEY:-}" ]; then
             echo "ERROR: SUPABASE_ANON_KEY is missing"
             exit 1
           fi
+
           echo "Supabase configuration is present."
 
       - name: Extract LUNO ZIP
         script: |
           set -e
+
           ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE-UPDATED-1-1-FIXED-2.zip"
+
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP file not found: $ZIP_FILE"
             ls -lah
             exit 1
           fi
+
           mkdir -p extracted
           unzip -o "$ZIP_FILE" -d extracted
+
           echo "LUNO archive extracted successfully."
 
       - name: Get LUNO SHA-1
         script: |
           set -e
+
+          KEYSTORE="/usr/local/share/android-sdk/.android/debug.keystore"
+
+          mkdir -p "$(dirname "$KEYSTORE")"
+
+          if [ ! -f "$KEYSTORE" ]; then
+            echo "Creating Android Debug Keystore..."
+
+            keytool -genkeypair \
+              -v \
+              -keystore "$KEYSTORE" \
+              -storepass android \
+              -alias AndroidDebugKey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
           GRADLEW="$(find extracted -type f -name gradlew -print -quit)"
+
           if [ -z "$GRADLEW" ]; then
             echo "ERROR: gradlew not found"
             exit 1
           fi
+
           PROJECT_ROOT="$(dirname "$GRADLEW")"
+
           cd "$PROJECT_ROOT"
           chmod +x gradlew
-          echo "========== LUNO SIGNING REPORT =========="
+
+          echo "========== LUNO SHA-1 REPORT =========="
+
           ./gradlew --no-daemon :app:signingReport
-          echo "========== END SIGNING REPORT =========="
+
+          echo "========== END SHA-1 REPORT =========="
 
       - name: Build LUNO APK
         script: |
           set -e
+          set -o pipefail
+
           GRADLEW="$(find "$CM_BUILD_DIR/extracted" -type f -name gradlew -print -quit)"
+
+          if [ -z "$GRADLEW" ]; then
+            echo "ERROR: gradlew not found"
+            exit 1
+          fi
+
           PROJECT_ROOT="$(dirname "$GRADLEW")"
+
           cd "$PROJECT_ROOT"
-          ./gradlew --no-daemon --stacktrace --console=plain clean assembleDebug 2>&1 | tee "$CM_BUILD_DIR/kotlin-build.log"
+          chmod +x gradlew
+
+          LOG_FILE="$CM_BUILD_DIR/kotlin-build.log"
+
+          ./gradlew --no-daemon --stacktrace --console=plain clean assembleDebug 2>&1 | tee "$LOG_FILE"
 
       - name: Verify APK
         script: |
           set -e
+
+          echo "========== ALL APK FILES =========="
+
+          find "$CM_BUILD_DIR/extracted" -type f -name '*.apk' -print
+
           APK="$(find "$CM_BUILD_DIR/extracted" -type f -name '*.apk' -print -quit)"
+
           if [ -z "$APK" ]; then
             echo "ERROR: APK was not generated."
             tail -n 120 "$CM_BUILD_DIR/kotlin-build.log" || true
             exit 1
           fi
+
           mkdir -p "$CM_BUILD_DIR/output"
+
           cp "$APK" "$CM_BUILD_DIR/output/LUNO-debug.apk"
+
+          echo "APK successfully generated:"
           ls -lh "$CM_BUILD_DIR/output/LUNO-debug.apk"
 
     artifacts:
