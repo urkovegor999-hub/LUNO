@@ -12,7 +12,7 @@ workflows:
         script: |
           set -e
 
-          ZIP_FILE="LUNO-2.1-MAJOR-UPDATE(3)-DESIGN-2.zip"
+          ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP archive not found: $ZIP_FILE"
@@ -24,64 +24,58 @@ workflows:
 
           unzip -o "$ZIP_FILE" -d extracted
 
-          echo "Checking project structure..."
-          find extracted -name settings.gradle.kts -print
+          echo "Checking project files..."
+          find extracted \( -name settings.gradle.kts -o -name settings.gradle \) -print
           find extracted -name gradlew -type f -print
-
-      - name: Find Android project
-        script: |
-          set -e
-
-          GRADLEW=$(find extracted -name gradlew -type f -print -quit)
-
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew not found in ZIP!"
-            echo "The Gradle Wrapper must be included in the project."
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$GRADLEW")
-
-          if [ ! -f "$PROJECT_DIR/settings.gradle.kts" ] && [ ! -f "$PROJECT_DIR/settings.gradle" ]; then
-            echo "ERROR: Gradle settings file not found!"
-            exit 1
-          fi
-
-          if [ ! -d "$PROJECT_DIR/app" ]; then
-            echo "ERROR: Android app module not found!"
-            exit 1
-          fi
-
-          echo "$PROJECT_DIR" > /tmp/luno_project_dir
-
-          echo "LUNO project found: $PROJECT_DIR"
 
       - name: Build LUNO APK
         script: |
           set -e
 
-          PROJECT_DIR=$(cat /tmp/luno_project_dir)
+          echo "Searching for Gradle Wrapper..."
+
+          GRADLEW=$(find extracted -name gradlew -type f -print -quit)
+
+          if [ -z "$GRADLEW" ]; then
+            echo "ERROR: gradlew not found!"
+            echo "Add the Gradle Wrapper to the ZIP archive."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLEW")
+
+          echo "Project directory: $PROJECT_DIR"
 
           cd "$PROJECT_DIR"
+
+          if [ ! -f settings.gradle.kts ] && [ ! -f settings.gradle ]; then
+            echo "ERROR: Gradle settings file not found!"
+            exit 1
+          fi
+
+          if [ ! -d app ]; then
+            echo "ERROR: Android app module not found!"
+            exit 1
+          fi
 
           chmod +x gradlew
 
           ./gradlew --no-daemon assembleDebug
 
-          echo "APK build completed."
+          echo "APK build completed!"
 
       - name: Verify APK
         script: |
           set -e
 
-          APK=$(find extracted -path "*/build/outputs/apk/debug/*.apk" -type f -print -quit)
+          APK=$(find extracted -type f -path "*/build/outputs/apk/*/*.apk" -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK file was not generated!"
+            echo "ERROR: APK was not generated!"
             exit 1
           fi
 
-          echo "APK successfully generated:"
+          echo "SUCCESS! APK found:"
           echo "$APK"
 
     artifacts:
