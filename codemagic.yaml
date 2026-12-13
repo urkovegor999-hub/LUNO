@@ -1,82 +1,103 @@
 workflows:
-  luno_android:
-    name: LUNO Android APK Build
+  luno-debug:
+    name: Build LUNO APK
     max_build_duration: 60
-    instance_type: mac_mini_m2
 
     environment:
+      groups:
+        - luno_config
       java: 17
 
     scripts:
-      - name: Extract LUNO project
+      - name: Check required Supabase variables
         script: |
           set -e
 
-          ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE.zip"
+          if [ -z "${SUPABASE_URL:-}" ]; then
+            echo "ERROR: SUPABASE_URL is missing."
+            exit 1
+          fi
+
+          if [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "ERROR: SUPABASE_ANON_KEY is missing."
+            exit 1
+          fi
+
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) ;;
+            *)
+              echo "ERROR: SUPABASE_URL has an invalid format."
+              exit 1
+              ;;
+          esac
+
+          echo "Supabase configuration is present."
+
+      - name: Extract LUNO ZIP
+        script: |
+          set -e
+
+          ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE-UPDATED.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP archive not found: $ZIP_FILE"
+            echo "ERROR: ZIP file not found: $ZIP_FILE"
+            echo "Files in repository:"
+            ls -la
             exit 1
           fi
 
-          rm -rf extracted
           mkdir -p extracted
-
           unzip -o "$ZIP_FILE" -d extracted
 
-          echo "Checking project files..."
-          find extracted \( -name settings.gradle.kts -o -name settings.gradle \) -print
-          find extracted -name gradlew -type f -print
+          echo "LUNO archive extracted."
 
-      - name: Build LUNO APK
+      - name: Find project and build APK
         script: |
           set -e
 
-          echo "Searching for Gradle Wrapper..."
-
-          GRADLEW=$(find extracted -name gradlew -type f -print -quit)
+          GRADLEW="$(find extracted -type f -name gradlew -print -quit)"
 
           if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew not found!"
-            echo "Add the Gradle Wrapper to the ZIP archive."
+            echo "ERROR: gradlew not found inside ZIP."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLEW")
+          PROJECT_ROOT="$(dirname "$GRADLEW")"
 
-          echo "Project directory: $PROJECT_DIR"
-
-          cd "$PROJECT_DIR"
-
-          if [ ! -f settings.gradle.kts ] && [ ! -f settings.gradle ]; then
-            echo "ERROR: Gradle settings file not found!"
+          if [ ! -d "$PROJECT_ROOT/app" ]; then
+            echo "ERROR: Android app folder not found."
             exit 1
           fi
 
-          if [ ! -d app ]; then
-            echo "ERROR: Android app module not found!"
+          if [ ! -f "$PROJECT_ROOT/settings.gradle" ] && \
+             [ ! -f "$PROJECT_ROOT/settings.gradle.kts" ]; then
+            echo "ERROR: Gradle settings file not found."
             exit 1
           fi
+
+          cd "$PROJECT_ROOT"
 
           chmod +x gradlew
 
-          ./gradlew --no-daemon assembleDebug
+          echo "Starting LUNO Android build..."
 
-          echo "APK build completed!"
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+          echo "Gradle build finished."
 
       - name: Verify APK
         script: |
           set -e
 
-          APK=$(find extracted -type f -path "*/build/outputs/apk/*/*.apk" -print -quit)
+          APK="$(find extracted -type f -path '*/app/build/outputs/apk/*/*.apk' -print -quit)"
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated!"
+            echo "ERROR: APK was not generated."
             exit 1
           fi
 
-          echo "SUCCESS! APK found:"
-          echo "$APK"
+          echo "APK successfully generated."
+          ls -lh "$APK"
 
     artifacts:
-      - "extracted/**/build/outputs/apk/**/*.apk"
+      - extracted/**/build/outputs/apk/**/*.apk
