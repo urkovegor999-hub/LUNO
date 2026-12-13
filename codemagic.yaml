@@ -1,22 +1,32 @@
 workflows:
   aurora_music:
-    name: Aurora Music Android Build
+    name: LUNO Android APK Build
     max_build_duration: 60
     instance_type: mac_mini_m2
+
     environment:
       java: 17
+
     scripts:
       - name: Extract Android project
         script: |
-          unzip -o "LUNO-2.1-MAJOR-UPDATE(3)-DESIGN.zip"
+          rm -rf extracted
+          mkdir -p extracted
+          unzip -o "LUNO-2.1-MAJOR-UPDATE(3)-DESIGN.zip" -d extracted
           chmod -R 755 extracted
           find extracted -name settings.gradle.kts -print
           find extracted -name build.gradle.kts -print
+
       - name: Build APK
         script: |
           PROJECT_DIR=$(dirname "$(find extracted -name settings.gradle.kts -print -quit)")
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: settings.gradle.kts not found"
+            exit 1
+          fi
           cd "$PROJECT_DIR"
           chmod +x gradlew
           ./gradlew assembleDebug
+
     artifacts:
       - "**/build/outputs/apk/**/*.apk"
