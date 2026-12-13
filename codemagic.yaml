@@ -1,6 +1,6 @@
 workflows:
   luno-debug:
-    name: Build LUNO APK and Get SHA-1
+    name: Build LUNO APK
     max_build_duration: 60
 
     environment:
@@ -9,7 +9,7 @@ workflows:
       java: 17
 
     scripts:
-      - name: Check Supabase configuration
+      - name: Check configuration
         script: |
           set -e
 
@@ -23,13 +23,18 @@ workflows:
             exit 1
           fi
 
-          echo "Supabase configuration is present."
+          if [ -z "${GOOGLE_WEB_CLIENT_ID:-}" ]; then
+            echo "ERROR: GOOGLE_WEB_CLIENT_ID is missing"
+            exit 1
+          fi
+
+          echo "Supabase and Google configuration are present."
 
       - name: Extract LUNO ZIP
         script: |
           set -e
 
-          ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE-UPDATED-1-1-FIXED-2.zip"
+          ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE-HYBRID-CATALOG-3.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP file not found: $ZIP_FILE"
@@ -51,8 +56,6 @@ workflows:
           mkdir -p "$(dirname "$KEYSTORE")"
 
           if [ ! -f "$KEYSTORE" ]; then
-            echo "Creating Android Debug Keystore..."
-
             keytool -genkeypair \
               -v \
               -keystore "$KEYSTORE" \
@@ -72,9 +75,7 @@ workflows:
             exit 1
           fi
 
-          PROJECT_ROOT="$(dirname "$GRADLEW")"
-
-          cd "$PROJECT_ROOT"
+          cd "$(dirname "$GRADLEW")"
           chmod +x gradlew
 
           echo "========== LUNO SHA-1 REPORT =========="
@@ -95,9 +96,7 @@ workflows:
             exit 1
           fi
 
-          PROJECT_ROOT="$(dirname "$GRADLEW")"
-
-          cd "$PROJECT_ROOT"
+          cd "$(dirname "$GRADLEW")"
           chmod +x gradlew
 
           LOG_FILE="$CM_BUILD_DIR/kotlin-build.log"
