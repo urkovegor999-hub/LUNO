@@ -97,14 +97,23 @@ workflows:
         script: |
           set -e
 
-          echo "Searching for generated APK files..."
+          echo "========== ALL APK FILES =========="
+          find "$CM_BUILD_DIR" -type f -name '*.apk' -print
 
-          APK="$(find "$CM_BUILD_DIR/extracted" -type f -name '*.apk' -print -quit)"
+          echo "========== BUILD OUTPUT FILES =========="
+          find "$CM_BUILD_DIR/extracted" -type f -path '*/build/outputs/*' -print
+
+          echo "========== OUTPUT DIRECTORIES =========="
+          find "$CM_BUILD_DIR/extracted" -type d \( -name outputs -o -name apk \) -print
+
+          APK="$(find "$CM_BUILD_DIR" -type f -name '*.apk' -print -quit)"
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated."
-            echo "Searching for Gradle outputs..."
-            find "$CM_BUILD_DIR/extracted" -type d \( -name outputs -o -name apk \)
+            echo "ERROR: No APK file exists."
+            echo "========== GRADLE LOG =========="
+            if [ -f "$CM_BUILD_DIR/kotlin-build.log" ]; then
+              tail -n 120 "$CM_BUILD_DIR/kotlin-build.log"
+            fi
             exit 1
           fi
 
