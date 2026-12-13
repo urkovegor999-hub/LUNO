@@ -5,7 +5,7 @@ workflows:
 
     environment:
       groups:
-        - Luno_config
+        - Luno_confing
       java: 17
 
     scripts:
