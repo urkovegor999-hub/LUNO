@@ -34,10 +34,11 @@ workflows:
         script: |
           set -e
 
-          ZIP_FILE="LUNO-2.1.4-GOOGLE-SIGNIN-FIXED-NEW-DESIGN.zip"
+          ZIP_FILE="LUNO-2.1.5-GOOGLE-LOGIN-NAVIGATION-FIXED.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP file not found: $ZIP_FILE"
+            echo "Available files:"
             ls -lah
             exit 1
           fi
@@ -101,7 +102,11 @@ workflows:
 
           LOG_FILE="$CM_BUILD_DIR/kotlin-build.log"
 
-          ./gradlew --no-daemon --stacktrace --console=plain clean assembleDebug 2>&1 | tee "$LOG_FILE"
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            --console=plain \
+            clean assembleDebug 2>&1 | tee "$LOG_FILE"
 
       - name: Verify APK
         script: |
