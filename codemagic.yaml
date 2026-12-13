@@ -12,7 +12,7 @@ workflows:
         script: |
           set -e
 
-          ZIP_FILE="LUNO-2.1-MAJOR-UPDATE(3)-DESIGN-1-1.zip"
+          ZIP_FILE="LUNO-2.1-MAJOR-UPDATE(3)-DESIGN-2.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP archive not found: $ZIP_FILE"
