@@ -5,7 +5,7 @@ workflows:
 
     environment:
       groups:
-        - luno_config
+        - Luno_config
       java: 17
 
     scripts:
