@@ -37,7 +37,7 @@ workflows:
         script: |
           set -e
 
-          ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE-UPDATED-1-1.zip"
+          ZIP_FILE="LUNO-2.1.3-ADMIN-PREMIUM-GOOGLE-UPDATED-1-1-FIXED.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP file not found: $ZIP_FILE"
@@ -99,27 +99,20 @@ workflows:
 
           echo "Searching for generated APK files..."
 
-          APK="$(find "$CM_BUILD_DIR" -type f -name '*.apk' -print -quit)"
+          APK="$(find "$CM_BUILD_DIR/extracted" -type f -name '*.apk' -print -quit)"
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not found."
-
-            echo "Searching for build output directories..."
-            find "$CM_BUILD_DIR" -type d \( -name outputs -o -name apk \)
-
-            echo "Searching for Gradle build results..."
-            find "$CM_BUILD_DIR" -type f \( -name '*.log' -o -name '*.apk' \) | head -100
-
+            echo "ERROR: APK was not generated."
+            echo "Searching for Gradle outputs..."
+            find "$CM_BUILD_DIR/extracted" -type d \( -name outputs -o -name apk \)
             exit 1
           fi
-
-          echo "APK successfully generated:"
-          ls -lh "$APK"
 
           mkdir -p "$CM_BUILD_DIR/output"
           cp "$APK" "$CM_BUILD_DIR/output/LUNO-debug.apk"
 
-          echo "APK copied successfully."
+          echo "APK successfully generated:"
+          ls -lh "$CM_BUILD_DIR/output/LUNO-debug.apk"
 
     artifacts:
       - output/LUNO-debug.apk
