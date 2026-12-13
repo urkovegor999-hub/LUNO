@@ -82,9 +82,16 @@ workflows:
 
           echo "Starting LUNO Android build..."
 
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          LOG_FILE="$PROJECT_ROOT/kotlin-build.log"
 
-          echo "Gradle build finished successfully."
+          if ./gradlew --no-daemon --stacktrace --console=plain assembleDebug 2>&1 | tee "$LOG_FILE"; then
+            echo "Gradle build finished successfully."
+          else
+            echo "========== KOTLIN ERRORS =========="
+            grep -n -C 3 -E '(^e: |error:|Unresolved reference|CompilationErrorException)' "$LOG_FILE" || true
+            echo "========== END OF ERRORS =========="
+            exit 1
+          fi
 
       - name: Verify APK
         script: |
@@ -94,6 +101,7 @@ workflows:
 
           if [ -z "$APK" ]; then
             echo "ERROR: APK was not generated."
+            ls -la
             exit 1
           fi
 
@@ -102,3 +110,4 @@ workflows:
 
     artifacts:
       - extracted/**/build/outputs/apk/**/*.apk
+      - extracted/**/kotlin-build.log
