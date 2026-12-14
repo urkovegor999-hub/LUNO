@@ -2,7 +2,7 @@ workflows:
   luno-debug:
     name: Build LUNO 2.1.9 APK
     max_build_duration: 60
-    instance_type: linux
+    instance_type: mac_mini_m2
 
     environment:
       groups:
@@ -15,11 +15,9 @@ workflows:
         script: |
           set -e
 
-          echo "Checking environment variables..."
-
           for VAR in SUPABASE_URL SUPABASE_ANON_KEY GOOGLE_WEB_CLIENT_ID; do
             if [ -z "$(printenv "$VAR" || true)" ]; then
-              echo "ERROR: $VAR is missing from CodeMagic."
+              echo "ERROR: $VAR is missing."
               exit 1
             fi
           done
@@ -34,20 +32,17 @@ workflows:
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP file not found: $ZIP_FILE"
-            echo "Repository files:"
             ls -lah
             exit 1
           fi
 
           mkdir -p "$CM_BUILD_DIR/extracted"
-
           unzip -q "$ZIP_FILE" -d "$CM_BUILD_DIR/extracted"
 
           GRADLEW_PATH="$(find "$CM_BUILD_DIR/extracted" -type f -name gradlew -print -quit)"
 
           if [ -z "$GRADLEW_PATH" ]; then
-            echo "ERROR: gradlew not found inside ZIP."
-            find "$CM_BUILD_DIR/extracted" -maxdepth 4 -type f | head -100
+            echo "ERROR: gradlew not found."
             exit 1
           fi
 
@@ -56,23 +51,26 @@ workflows:
 
           echo "Project directory: $PROJECT_DIR"
 
-      - name: Configure Java 17
+      - name: Configure Java
         script: |
           set -e
 
+          export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+          export PATH="$JAVA_HOME/bin:$PATH"
+
           java -version
 
-          PROJECT_DIR="$(cat "$CM_BUILD_DIR/project_dir.txt")"
-          chmod +x "$PROJECT_DIR/gradlew"
-
-      - name: Build LUNO Debug APK
+      - name: Build LUNO APK
         script: |
           set -o pipefail
+
+          export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+          export PATH="$JAVA_HOME/bin:$PATH"
 
           PROJECT_DIR="$(cat "$CM_BUILD_DIR/project_dir.txt")"
           cd "$PROJECT_DIR"
 
-          echo "Building LUNO 2.1.9..."
+          chmod +x gradlew
 
           ./gradlew \
             --no-daemon \
@@ -100,7 +98,6 @@ workflows:
 
           cp "$APK_PATH" "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
 
-          echo "APK successfully collected:"
           ls -lh "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
 
     artifacts:
