@@ -1,17 +1,22 @@
 workflows:
   luno-debug:
-    name: Build LUNO APK
+    name: Build LUNO 2.1.9 APK
     max_build_duration: 60
+
+    instance_type: linux_x2
 
     environment:
       groups:
         - Luno_confing
-      java: 17
+      vars:
+        JAVA_VERSION: "17"
 
     scripts:
-      - name: Check configuration
+      - name: Check required variables
         script: |
           set -e
+
+          echo "Checking environment variables..."
 
           if [ -z "${SUPABASE_URL:-}" ]; then
             echo "ERROR: SUPABASE_URL is missing"
@@ -28,109 +33,94 @@ workflows:
             exit 1
           fi
 
-          echo "Supabase and Google configuration are present."
+          echo "All required variables are available."
 
-      - name: Extract LUNO ZIP
+      - name: Find and extract LUNO project
         script: |
           set -e
 
-          ZIP_FILE="LUNO-2.1.6-REGISTRATION-UI-OPTIMIZED-9.zip"
+          ZIP_FILE="LUNO-2.1.9-MORE-FREE-CATALOGS.zip"
+
+          echo "Searching for project ZIP..."
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP file not found: $ZIP_FILE"
-            echo "Available files:"
+            echo "Files in repository:"
             ls -lah
             exit 1
           fi
 
           mkdir -p extracted
-          unzip -o "$ZIP_FILE" -d extracted
 
-          echo "LUNO archive extracted successfully."
+          echo "Extracting project..."
+          unzip -q "$ZIP_FILE" -d extracted
 
-      - name: Get LUNO SHA-1
-        script: |
-          set -e
+          echo "Searching for Gradle wrapper..."
 
-          KEYSTORE="/usr/local/share/android-sdk/.android/debug.keystore"
+          GRADLEW_PATH="$(find extracted -type f -name gradlew -print -quit)"
 
-          mkdir -p "$(dirname "$KEYSTORE")"
-
-          if [ ! -f "$KEYSTORE" ]; then
-            keytool -genkeypair \
-              -v \
-              -keystore "$KEYSTORE" \
-              -storepass android \
-              -alias AndroidDebugKey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-          GRADLEW="$(find extracted -type f -name gradlew -print -quit)"
-
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew not found"
+          if [ -z "$GRADLEW_PATH" ]; then
+            echo "ERROR: gradlew not found inside ZIP"
+            find extracted -maxdepth 4 -type f | head -100
             exit 1
           fi
 
-          cd "$(dirname "$GRADLEW")"
-          chmod +x gradlew
+          PROJECT_DIR="$(dirname "$GRADLEW_PATH")"
 
-          echo "========== LUNO SHA-1 REPORT =========="
+          echo "$PROJECT_DIR" > project_dir.txt
 
-          ./gradlew --no-daemon :app:signingReport
+          echo "Project directory: $PROJECT_DIR"
 
-          echo "========== END SHA-1 REPORT =========="
-
-      - name: Build LUNO APK
+      - name: Configure Java 17
         script: |
           set -e
+
+          java -version
+
+          chmod +x "$(cat project_dir.txt)/gradlew"
+
+      - name: Build LUNO Debug APK
+        script: |
           set -o pipefail
 
-          GRADLEW="$(find "$CM_BUILD_DIR/extracted" -type f -name gradlew -print -quit)"
+          PROJECT_DIR="$(cat project_dir.txt)"
 
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew not found"
-            exit 1
-          fi
+          cd "$PROJECT_DIR"
 
-          cd "$(dirname "$GRADLEW")"
-          chmod +x gradlew
-
-          LOG_FILE="$CM_BUILD_DIR/kotlin-build.log"
+          echo "Starting LUNO build..."
 
           ./gradlew \
             --no-daemon \
             --stacktrace \
-            --console=plain \
-            clean assembleDebug 2>&1 | tee "$LOG_FILE"
+            clean \
+            assembleDebug \
+            2>&1 | tee "$CM_BUILD_DIR/kotlin-build.log"
 
-      - name: Verify APK
+      - name: Collect APK
         script: |
           set -e
 
-          echo "========== ALL APK FILES =========="
+          mkdir -p "$CM_BUILD_DIR/output"
 
-          find "$CM_BUILD_DIR/extracted" -type f -name '*.apk' -print
+          echo "Searching for generated APK..."
 
-          APK="$(find "$CM_BUILD_DIR/extracted" -type f -name '*.apk' -print -quit)"
+          APK_PATH="$(find "$CM_BUILD_DIR/extracted" \
+            -type f \
+            -path '*/build/outputs/apk/debug/*.apk' \
+            -print -quit)"
 
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated."
-            tail -n 120 "$CM_BUILD_DIR/kotlin-build.log" || true
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: Debug APK was not generated."
+            echo "Available APK files:"
+            find "$CM_BUILD_DIR/extracted" -type f -name "*.apk"
             exit 1
           fi
 
-          mkdir -p "$CM_BUILD_DIR/output"
+          cp "$APK_PATH" "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
 
-          cp "$APK" "$CM_BUILD_DIR/output/LUNO-debug.apk"
-
-          echo "APK successfully generated:"
-          ls -lh "$CM_BUILD_DIR/output/LUNO-debug.apk"
+          echo "APK successfully collected:"
+          ls -lh "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
 
     artifacts:
-      - output/LUNO-debug.apk
+      - output/LUNO-2.1.9-debug.apk
       - kotlin-build.log
