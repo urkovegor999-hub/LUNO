@@ -7,98 +7,196 @@ workflows:
     environment:
       groups:
         - Luno_confing
-      vars:
-        JAVA_VERSION: "17"
+      java: 17
 
     scripts:
       - name: Check required variables
         script: |
-          set -e
+          set -euo pipefail
 
           for VAR in SUPABASE_URL SUPABASE_ANON_KEY GOOGLE_WEB_CLIENT_ID; do
             if [ -z "$(printenv "$VAR" || true)" ]; then
-              echo "ERROR: $VAR is missing."
+              echo "ERROR: Missing variable: $VAR"
               exit 1
             fi
           done
 
-          echo "All required variables are available."
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) ;;
+            *)
+              echo "ERROR: Invalid SUPABASE_URL"
+              exit 1
+              ;;
+          esac
 
-      - name: Find and extract LUNO project
+          case "$SUPABASE_ANON_KEY" in
+            sb_publishable_*) ;;
+            *)
+              echo "ERROR: SUPABASE_ANON_KEY must be a public publishable key."
+              exit 1
+              ;;
+          esac
+
+          case "$SUPABASE_ANON_KEY" in
+            *service_role*|*SERVICE_ROLE*|sb_secret_*)
+              echo "ERROR: Secret Supabase keys are not allowed in the APK."
+              exit 1
+              ;;
+          esac
+
+          echo "Configuration check completed."
+
+      - name: Extract corrected LUNO project
         script: |
-          set -e
+          set -euo pipefail
 
-          ZIP_FILE="LUNO-2.1.9-MORE-FREE-CATALOGS.zip"
+          ZIP_FILE="LUNO-2.1.9-MORE-FREE-CATALOGS-CODEMAGIC-READY.zip"
 
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found: $ZIP_FILE"
-            ls -lah
+          if [ ! -f "$CM_BUILD_DIR/$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found: $ZIP_FILE"
+            echo "Repository contents:"
+            ls -lah "$CM_BUILD_DIR"
             exit 1
           fi
 
-          mkdir -p "$CM_BUILD_DIR/extracted"
-          unzip -q "$ZIP_FILE" -d "$CM_BUILD_DIR/extracted"
+          SRC="$CM_BUILD_DIR/.luno_source"
 
-          GRADLEW_PATH="$(find "$CM_BUILD_DIR/extracted" -type f -name gradlew -print -quit)"
+          rm -rf "$SRC"
+          mkdir -p "$SRC"
 
-          if [ -z "$GRADLEW_PATH" ]; then
-            echo "ERROR: gradlew not found."
-            exit 1
+          unzip -q "$CM_BUILD_DIR/$ZIP_FILE" -d "$SRC"
+
+          if [ ! -f "$SRC/settings.gradle.kts" ]; then
+            SETTINGS_FILE="$(find "$SRC" -maxdepth 5 -type f -name settings.gradle.kts -print -quit)"
+
+            if [ -z "$SETTINGS_FILE" ]; then
+              echo "ERROR: settings.gradle.kts not found."
+              exit 1
+            fi
+
+            SRC="$(dirname "$SETTINGS_FILE")"
           fi
 
-          PROJECT_DIR="$(dirname "$GRADLEW_PATH")"
-          echo "$PROJECT_DIR" > "$CM_BUILD_DIR/project_dir.txt"
+          REQUIRED_FILES="
+          settings.gradle.kts
+          build.gradle.kts
+          gradlew
+          gradle.properties
+          app/build.gradle.kts
+          app/src/main/AndroidManifest.xml
+          version.properties
+          "
 
-          echo "Project directory: $PROJECT_DIR"
+          for FILE in $REQUIRED_FILES; do
+            if [ ! -f "$SRC/$FILE" ]; then
+              echo "ERROR: Missing project file: $FILE"
+              exit 1
+            fi
+          done
 
-      - name: Configure Java
+          echo "$SRC" > "$CM_BUILD_DIR/project_dir.txt"
+
+          echo "LUNO project extracted successfully."
+
+      - name: Configure Java and Android SDK
         script: |
-          set -e
-
-          export JAVA_HOME=$(/usr/libexec/java_home -v 17)
-          export PATH="$JAVA_HOME/bin:$PATH"
+          set -euo pipefail
 
           java -version
 
-      - name: Build LUNO APK
+          SRC="$(cat "$CM_BUILD_DIR/project_dir.txt")"
+
+          if [ -z "${ANDROID_SDK_ROOT:-}" ]; then
+            echo "ERROR: ANDROID_SDK_ROOT is not configured."
+            exit 1
+          fi
+
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$SRC/local.properties"
+
+          chmod +x "$SRC/gradlew"
+
+          echo "Android SDK configured."
+
+      - name: Prepare Gradle 8.13
         script: |
-          set -o pipefail
+          set -euo pipefail
 
-          export JAVA_HOME=$(/usr/libexec/java_home -v 17)
-          export PATH="$JAVA_HOME/bin:$PATH"
+          GRADLE_VERSION="8.13"
+          GRADLE_HOME_DIR="$HOME/.gradle/codemagic"
+          GRADLE_BIN="$GRADLE_HOME_DIR/gradle-$GRADLE_VERSION/bin/gradle"
 
-          PROJECT_DIR="$(cat "$CM_BUILD_DIR/project_dir.txt")"
-          cd "$PROJECT_DIR"
+          if [ ! -x "$GRADLE_BIN" ]; then
+            mkdir -p "$GRADLE_HOME_DIR"
 
-          chmod +x gradlew
+            echo "Downloading Gradle $GRADLE_VERSION..."
 
-          ./gradlew \
+            curl -fL --retry 3 --retry-delay 3 \
+              "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" \
+              -o "$GRADLE_HOME_DIR/gradle-$GRADLE_VERSION-bin.zip"
+
+            unzip -q -o \
+              "$GRADLE_HOME_DIR/gradle-$GRADLE_VERSION-bin.zip" \
+              -d "$GRADLE_HOME_DIR"
+          fi
+
+          "$GRADLE_BIN" --version
+
+      - name: Build LUNO Debug APK
+        script: |
+          set -euo pipefail
+
+          SRC="$(cat "$CM_BUILD_DIR/project_dir.txt")"
+
+          GRADLE_BIN="$HOME/.gradle/codemagic/gradle-8.13/bin/gradle"
+
+          cd "$SRC"
+
+          echo "Starting LUNO 2.1.9 build..."
+
+          "$GRADLE_BIN" \
             --no-daemon \
             --stacktrace \
             clean \
             assembleDebug \
             2>&1 | tee "$CM_BUILD_DIR/kotlin-build.log"
 
-      - name: Collect APK
-        script: |
-          set -e
+          APK_PATH="$SRC/app/build/outputs/apk/debug/app-debug.apk"
 
-          mkdir -p "$CM_BUILD_DIR/output"
-
-          APK_PATH="$(find "$CM_BUILD_DIR/extracted" \
-            -type f \
-            -path '*/build/outputs/apk/debug/*.apk' \
-            -print -quit)"
-
-          if [ -z "$APK_PATH" ]; then
+          if [ ! -s "$APK_PATH" ]; then
             echo "ERROR: APK was not generated."
-            find "$CM_BUILD_DIR/extracted" -type f -name "*.apk"
+
+            find "$SRC/app/build/outputs" \
+              -type f -name "*.apk" -print || true
+
             exit 1
           fi
 
-          cp "$APK_PATH" "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
+          mkdir -p "$CM_BUILD_DIR/output"
 
+          cp "$APK_PATH" \
+            "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
+
+          echo "APK successfully generated:"
           ls -lh "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
+
+      - name: Verify APK
+        script: |
+          set -euo pipefail
+
+          APK="$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: APK verification failed."
+            exit 1
+          fi
+
+          echo "APK size:"
+          du -h "$APK"
+
+          echo "APK SHA256:"
+          shasum -a 256 "$APK"
+
+          echo "LUNO APK verification completed."
 
     artifacts:
       - output/LUNO-2.1.9-debug.apk
