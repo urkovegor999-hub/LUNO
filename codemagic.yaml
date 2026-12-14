@@ -2,8 +2,7 @@ workflows:
   luno-debug:
     name: Build LUNO 2.1.9 APK
     max_build_duration: 60
-
-    instance_type: linux_x2
+    instance_type: linux
 
     environment:
       groups:
@@ -18,20 +17,12 @@ workflows:
 
           echo "Checking environment variables..."
 
-          if [ -z "${SUPABASE_URL:-}" ]; then
-            echo "ERROR: SUPABASE_URL is missing"
-            exit 1
-          fi
-
-          if [ -z "${SUPABASE_ANON_KEY:-}" ]; then
-            echo "ERROR: SUPABASE_ANON_KEY is missing"
-            exit 1
-          fi
-
-          if [ -z "${GOOGLE_WEB_CLIENT_ID:-}" ]; then
-            echo "ERROR: GOOGLE_WEB_CLIENT_ID is missing"
-            exit 1
-          fi
+          for VAR in SUPABASE_URL SUPABASE_ANON_KEY GOOGLE_WEB_CLIENT_ID; do
+            if [ -z "$(printenv "$VAR" || true)" ]; then
+              echo "ERROR: $VAR is missing from CodeMagic."
+              exit 1
+            fi
+          done
 
           echo "All required variables are available."
 
@@ -41,33 +32,27 @@ workflows:
 
           ZIP_FILE="LUNO-2.1.9-MORE-FREE-CATALOGS.zip"
 
-          echo "Searching for project ZIP..."
-
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: ZIP file not found: $ZIP_FILE"
-            echo "Files in repository:"
+            echo "Repository files:"
             ls -lah
             exit 1
           fi
 
-          mkdir -p extracted
+          mkdir -p "$CM_BUILD_DIR/extracted"
 
-          echo "Extracting project..."
-          unzip -q "$ZIP_FILE" -d extracted
+          unzip -q "$ZIP_FILE" -d "$CM_BUILD_DIR/extracted"
 
-          echo "Searching for Gradle wrapper..."
-
-          GRADLEW_PATH="$(find extracted -type f -name gradlew -print -quit)"
+          GRADLEW_PATH="$(find "$CM_BUILD_DIR/extracted" -type f -name gradlew -print -quit)"
 
           if [ -z "$GRADLEW_PATH" ]; then
-            echo "ERROR: gradlew not found inside ZIP"
-            find extracted -maxdepth 4 -type f | head -100
+            echo "ERROR: gradlew not found inside ZIP."
+            find "$CM_BUILD_DIR/extracted" -maxdepth 4 -type f | head -100
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$GRADLEW_PATH")"
-
-          echo "$PROJECT_DIR" > project_dir.txt
+          echo "$PROJECT_DIR" > "$CM_BUILD_DIR/project_dir.txt"
 
           echo "Project directory: $PROJECT_DIR"
 
@@ -77,17 +62,17 @@ workflows:
 
           java -version
 
-          chmod +x "$(cat project_dir.txt)/gradlew"
+          PROJECT_DIR="$(cat "$CM_BUILD_DIR/project_dir.txt")"
+          chmod +x "$PROJECT_DIR/gradlew"
 
       - name: Build LUNO Debug APK
         script: |
           set -o pipefail
 
-          PROJECT_DIR="$(cat project_dir.txt)"
-
+          PROJECT_DIR="$(cat "$CM_BUILD_DIR/project_dir.txt")"
           cd "$PROJECT_DIR"
 
-          echo "Starting LUNO build..."
+          echo "Building LUNO 2.1.9..."
 
           ./gradlew \
             --no-daemon \
@@ -102,16 +87,13 @@ workflows:
 
           mkdir -p "$CM_BUILD_DIR/output"
 
-          echo "Searching for generated APK..."
-
           APK_PATH="$(find "$CM_BUILD_DIR/extracted" \
             -type f \
             -path '*/build/outputs/apk/debug/*.apk' \
             -print -quit)"
 
           if [ -z "$APK_PATH" ]; then
-            echo "ERROR: Debug APK was not generated."
-            echo "Available APK files:"
+            echo "ERROR: APK was not generated."
             find "$CM_BUILD_DIR/extracted" -type f -name "*.apk"
             exit 1
           fi
