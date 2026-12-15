@@ -1,6 +1,6 @@
 workflows:
   luno-debug:
-    name: LUNO 2.1.9 - GOOGLE AUTH FLOW FIX
+    name: LUNO 2.1.9 - GOOGLE AUTH BASE64 FIX
     max_build_duration: 60
     instance_type: mac_mini_m2
 
@@ -14,28 +14,21 @@ workflows:
         script: |
           set -euo pipefail
 
-          echo "Checking LUNO configuration..."
+          : "${SUPABASE_URL:?Missing SUPABASE_URL}"
+          : "${SUPABASE_ANON_KEY:?Missing SUPABASE_ANON_KEY}"
+          : "${GOOGLE_WEB_CLIENT_ID:?Missing GOOGLE_WEB_CLIENT_ID}"
 
-          : "${SUPABASE_URL:?Missing SUPABASE_URL in Luno_confing}"
-          : "${SUPABASE_ANON_KEY:?Missing SUPABASE_ANON_KEY in Luno_confing}"
-          : "${GOOGLE_WEB_CLIENT_ID:?Missing GOOGLE_WEB_CLIENT_ID in Luno_confing}"
-
-          echo "Supabase URL configured"
-          echo "Supabase key configured"
-          echo "Google Web Client ID configured"
+          echo "All required variables are configured."
 
       - name: Extract LUNO project
         script: |
           set -euo pipefail
 
-          ZIP_FILE="LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX.zip"
+          ZIP_FILE="LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-BASE64-FIXED-1.zip"
           PROJECT_DIR="$CM_BUILD_DIR/.luno_source"
 
-          echo "Looking for project archive..."
-
           if [ ! -f "$CM_BUILD_DIR/$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found: $ZIP_FILE"
-            echo "Repository files:"
+            echo "ERROR: ZIP not found: $ZIP_FILE"
             find "$CM_BUILD_DIR" -maxdepth 3 -type f
             exit 1
           fi
@@ -43,36 +36,32 @@ workflows:
           mkdir -p "$PROJECT_DIR"
           unzip -q -o "$CM_BUILD_DIR/$ZIP_FILE" -d "$PROJECT_DIR"
 
-          echo "Searching for Gradle project..."
-
-          SETTINGS_FILE=$(find "$PROJECT_DIR" -name settings.gradle.kts -type f | head -n 1 || true)
+          SETTINGS_FILE=$(find "$PROJECT_DIR" \
+            -name settings.gradle.kts -type f | head -n 1 || true)
 
           if [ -z "$SETTINGS_FILE" ]; then
-            SETTINGS_FILE=$(find "$PROJECT_DIR" -name settings.gradle -type f | head -n 1 || true)
+            SETTINGS_FILE=$(find "$PROJECT_DIR" \
+              -name settings.gradle -type f | head -n 1 || true)
           fi
 
           if [ -z "$SETTINGS_FILE" ]; then
             echo "ERROR: Gradle project not found"
-            find "$PROJECT_DIR" -maxdepth 4 -type f
             exit 1
           fi
 
           PROJECT_ROOT="$(dirname "$SETTINGS_FILE")"
-
           echo "$PROJECT_ROOT" > "$CM_BUILD_DIR/luno_project_root.txt"
 
           echo "Project root: $PROJECT_ROOT"
-          ls -la "$PROJECT_ROOT"
 
       - name: Configure Android environment
         script: |
           set -euo pipefail
 
-          echo "Java version:"
           java -version
 
           if [ -z "${ANDROID_HOME:-}" ]; then
-            echo "ERROR: ANDROID_HOME is not configured"
+            echo "ERROR: Android SDK is not configured"
             exit 1
           fi
 
@@ -91,8 +80,6 @@ workflows:
 
           if [ ! -x "$GRADLE_BIN" ]; then
             cd "$GRADLE_BASE"
-
-            echo "Downloading Gradle $GRADLE_VERSION..."
 
             curl -fL \
               "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" \
@@ -116,14 +103,12 @@ workflows:
           export ORG_GRADLE_PROJECT_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           export ORG_GRADLE_PROJECT_GOOGLE_WEB_CLIENT_ID="$GOOGLE_WEB_CLIENT_ID"
 
-          echo "Starting LUNO build..."
-
           "$GRADLE_BIN" \
             --no-daemon \
             --stacktrace \
             clean assembleDebug 2>&1 | tee "$CM_BUILD_DIR/kotlin-build.log"
 
-      - name: Verify APK
+      - name: Verify and export APK
         script: |
           set -euo pipefail
 
@@ -131,7 +116,7 @@ workflows:
 
           APK_SOURCE="$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk"
           OUTPUT_DIR="$CM_BUILD_DIR/output"
-          APK_DEST="$OUTPUT_DIR/LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-debug.apk"
+          APK_DEST="$OUTPUT_DIR/LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-BASE64-FIXED-1-debug.apk"
 
           mkdir -p "$OUTPUT_DIR"
 
@@ -143,11 +128,11 @@ workflows:
 
           cp "$APK_SOURCE" "$APK_DEST"
 
-          echo "APK successfully created:"
+          echo "APK created successfully:"
           ls -lh "$APK_DEST"
 
           shasum -a 256 "$APK_DEST"
 
     artifacts:
-      - output/LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-debug.apk
+      - output/LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-BASE64-FIXED-1-debug.apk
       - kotlin-build.log
