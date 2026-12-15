@@ -1,6 +1,6 @@
 workflows:
   luno-debug:
-    name: LUNO 2.1.9 - GOOGLE AUTH BASE64 FIX
+    name: LUNO 2.1.9 - MORE FREE CATALOGS AUTH UPDATE 2
     max_build_duration: 60
     instance_type: mac_mini_m2
 
@@ -18,13 +18,13 @@ workflows:
           : "${SUPABASE_ANON_KEY:?Missing SUPABASE_ANON_KEY}"
           : "${GOOGLE_WEB_CLIENT_ID:?Missing GOOGLE_WEB_CLIENT_ID}"
 
-          echo "All required variables are configured."
+          echo "LUNO configuration is present."
 
       - name: Extract LUNO project
         script: |
           set -euo pipefail
 
-          ZIP_FILE="LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-BASE64-FIXED-1.zip"
+          ZIP_FILE="LUNO-2.1.9-MORE-FREE-CATALOGS-AUTH-UPDATE-2.zip"
           PROJECT_DIR="$CM_BUILD_DIR/.luno_source"
 
           if [ ! -f "$CM_BUILD_DIR/$ZIP_FILE" ]; then
@@ -45,7 +45,7 @@ workflows:
           fi
 
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: Gradle project not found"
+            echo "ERROR: Gradle project not found in ZIP"
             exit 1
           fi
 
@@ -53,6 +53,7 @@ workflows:
           echo "$PROJECT_ROOT" > "$CM_BUILD_DIR/luno_project_root.txt"
 
           echo "Project root: $PROJECT_ROOT"
+          ls -la "$PROJECT_ROOT"
 
       - name: Configure Android environment
         script: |
@@ -61,7 +62,7 @@ workflows:
           java -version
 
           if [ -z "${ANDROID_HOME:-}" ]; then
-            echo "ERROR: Android SDK is not configured"
+            echo "ERROR: ANDROID_HOME is not configured"
             exit 1
           fi
 
@@ -116,7 +117,7 @@ workflows:
 
           APK_SOURCE="$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk"
           OUTPUT_DIR="$CM_BUILD_DIR/output"
-          APK_DEST="$OUTPUT_DIR/LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-BASE64-FIXED-1-debug.apk"
+          APK_DEST="$OUTPUT_DIR/LUNO-2.1.9-MORE-FREE-CATALOGS-AUTH-UPDATE-2-debug.apk"
 
           mkdir -p "$OUTPUT_DIR"
 
@@ -128,11 +129,11 @@ workflows:
 
           cp "$APK_SOURCE" "$APK_DEST"
 
-          echo "APK created successfully:"
+          echo "APK successfully created:"
           ls -lh "$APK_DEST"
 
           shasum -a 256 "$APK_DEST"
 
     artifacts:
-      - output/LUNO-2.1.9-GOOGLE-AUTH-FLOW-FIX-BASE64-FIXED-1-debug.apk
+      - output/LUNO-2.1.9-MORE-FREE-CATALOGS-AUTH-UPDATE-2-debug.apk
       - kotlin-build.log
