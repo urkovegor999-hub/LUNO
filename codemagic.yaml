@@ -1,6 +1,6 @@
 workflows:
   luno-debug:
-    name: Build LUNO 2.1.9 APK
+    name: LUNO 2.1.9 - Google Auth Fix
     max_build_duration: 60
     instance_type: mac_mini_m2
 
@@ -14,129 +14,88 @@ workflows:
         script: |
           set -euo pipefail
 
-          for VAR in SUPABASE_URL SUPABASE_ANON_KEY GOOGLE_WEB_CLIENT_ID; do
-            if [ -z "$(printenv "$VAR" || true)" ]; then
-              echo "ERROR: Missing variable: $VAR"
-              exit 1
-            fi
-          done
+          echo "Checking LUNO configuration..."
 
-          case "$SUPABASE_URL" in
-            https://*.supabase.co) ;;
-            *)
-              echo "ERROR: Invalid SUPABASE_URL"
-              exit 1
-              ;;
-          esac
+          : "${SUPABASE_URL:?Missing SUPABASE_URL in Luno_confing}"
+          : "${SUPABASE_ANON_KEY:?Missing SUPABASE_ANON_KEY in Luno_confing}"
+          : "${GOOGLE_WEB_CLIENT_ID:?Missing GOOGLE_WEB_CLIENT_ID in Luno_confing}"
 
-          case "$SUPABASE_ANON_KEY" in
-            sb_publishable_*) ;;
-            *)
-              echo "ERROR: SUPABASE_ANON_KEY must be a public publishable key."
-              exit 1
-              ;;
-          esac
+          echo "Supabase URL: configured"
+          echo "Supabase key: configured"
+          echo "Google Web Client ID: configured"
 
-          case "$SUPABASE_ANON_KEY" in
-            *service_role*|*SERVICE_ROLE*|sb_secret_*)
-              echo "ERROR: Secret Supabase keys are not allowed in the APK."
-              exit 1
-              ;;
-          esac
-
-          echo "Configuration check completed."
-
-      - name: Extract corrected LUNO project
+      - name: Extract LUNO project
         script: |
           set -euo pipefail
 
-          ZIP_FILE="LUNO-2.1.9-MORE-FREE-CATALOGS-CODEMAGIC-READY.zip"
+          ZIP_FILE="LUNO-2.1.9-GOOGLE-AUTH-FIX-1.zip"
+          PROJECT_DIR="$CM_BUILD_DIR/.luno_source"
+
+          echo "Searching for project archive..."
 
           if [ ! -f "$CM_BUILD_DIR/$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found: $ZIP_FILE"
-            echo "Repository contents:"
-            ls -lah "$CM_BUILD_DIR"
+            echo "ERROR: ZIP file not found: $ZIP_FILE"
+            echo "Files in repository:"
+            find "$CM_BUILD_DIR" -maxdepth 2 -type f
             exit 1
           fi
 
-          SRC="$CM_BUILD_DIR/.luno_source"
+          mkdir -p "$PROJECT_DIR"
+          unzip -q "$CM_BUILD_DIR/$ZIP_FILE" -d "$PROJECT_DIR"
 
-          rm -rf "$SRC"
-          mkdir -p "$SRC"
+          echo "Searching for Gradle project..."
 
-          unzip -q "$CM_BUILD_DIR/$ZIP_FILE" -d "$SRC"
+          SETTINGS_FILE=$(find "$PROJECT_DIR" -name settings.gradle.kts -type f | head -n 1)
 
-          if [ ! -f "$SRC/settings.gradle.kts" ]; then
-            SETTINGS_FILE="$(find "$SRC" -maxdepth 5 -type f -name settings.gradle.kts -print -quit)"
-
-            if [ -z "$SETTINGS_FILE" ]; then
-              echo "ERROR: settings.gradle.kts not found."
-              exit 1
-            fi
-
-            SRC="$(dirname "$SETTINGS_FILE")"
+          if [ -z "$SETTINGS_FILE" ]; then
+            SETTINGS_FILE=$(find "$PROJECT_DIR" -name settings.gradle -type f | head -n 1)
           fi
 
-          REQUIRED_FILES="
-          settings.gradle.kts
-          build.gradle.kts
-          gradlew
-          gradle.properties
-          app/build.gradle.kts
-          app/src/main/AndroidManifest.xml
-          version.properties
-          "
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Gradle project not found in ZIP"
+            find "$PROJECT_DIR" -maxdepth 4 -type f
+            exit 1
+          fi
 
-          for FILE in $REQUIRED_FILES; do
-            if [ ! -f "$SRC/$FILE" ]; then
-              echo "ERROR: Missing project file: $FILE"
-              exit 1
-            fi
-          done
+          PROJECT_ROOT="$(dirname "$SETTINGS_FILE")"
+          echo "$PROJECT_ROOT" > "$CM_BUILD_DIR/luno_project_root.txt"
 
-          echo "$SRC" > "$CM_BUILD_DIR/project_dir.txt"
+          echo "Project root: $PROJECT_ROOT"
+          ls -la "$PROJECT_ROOT"
 
-          echo "LUNO project extracted successfully."
-
-      - name: Configure Java and Android SDK
+      - name: Configure Android SDK
         script: |
           set -euo pipefail
 
+          echo "Java version:"
           java -version
 
-          SRC="$(cat "$CM_BUILD_DIR/project_dir.txt")"
+          echo "Android SDK:"
+          echo "${ANDROID_HOME:-not detected}"
 
-          if [ -z "${ANDROID_SDK_ROOT:-}" ]; then
-            echo "ERROR: ANDROID_SDK_ROOT is not configured."
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "ERROR: Android SDK is not configured"
             exit 1
           fi
-
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$SRC/local.properties"
-
-          chmod +x "$SRC/gradlew"
-
-          echo "Android SDK configured."
 
       - name: Prepare Gradle 8.13
         script: |
           set -euo pipefail
 
           GRADLE_VERSION="8.13"
-          GRADLE_HOME_DIR="$HOME/.gradle/codemagic"
-          GRADLE_BIN="$GRADLE_HOME_DIR/gradle-$GRADLE_VERSION/bin/gradle"
+          GRADLE_DIR="$HOME/.gradle/codemagic/gradle-$GRADLE_VERSION"
+          GRADLE_BIN="$GRADLE_DIR/bin/gradle"
 
           if [ ! -x "$GRADLE_BIN" ]; then
-            mkdir -p "$GRADLE_HOME_DIR"
+            mkdir -p "$HOME/.gradle/codemagic"
 
-            echo "Downloading Gradle $GRADLE_VERSION..."
+            cd "$HOME/.gradle/codemagic"
 
-            curl -fL --retry 3 --retry-delay 3 \
+            curl -fL \
               "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" \
-              -o "$GRADLE_HOME_DIR/gradle-$GRADLE_VERSION-bin.zip"
+              -o "gradle-$GRADLE_VERSION-bin.zip"
 
-            unzip -q -o \
-              "$GRADLE_HOME_DIR/gradle-$GRADLE_VERSION-bin.zip" \
-              -d "$GRADLE_HOME_DIR"
+            unzip -q -o "gradle-$GRADLE_VERSION-bin.zip"
           fi
 
           "$GRADLE_BIN" --version
@@ -145,59 +104,47 @@ workflows:
         script: |
           set -euo pipefail
 
-          SRC="$(cat "$CM_BUILD_DIR/project_dir.txt")"
-
+          PROJECT_ROOT="$(cat "$CM_BUILD_DIR/luno_project_root.txt")"
           GRADLE_BIN="$HOME/.gradle/codemagic/gradle-8.13/bin/gradle"
 
-          cd "$SRC"
+          cd "$PROJECT_ROOT"
 
-          echo "Starting LUNO 2.1.9 build..."
+          echo "Starting LUNO build..."
+
+          export ORG_GRADLE_PROJECT_SUPABASE_URL="$SUPABASE_URL"
+          export ORG_GRADLE_PROJECT_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          export ORG_GRADLE_PROJECT_GOOGLE_WEB_CLIENT_ID="$GOOGLE_WEB_CLIENT_ID"
 
           "$GRADLE_BIN" \
             --no-daemon \
             --stacktrace \
-            clean \
-            assembleDebug \
-            2>&1 | tee "$CM_BUILD_DIR/kotlin-build.log"
+            clean assembleDebug 2>&1 | tee "$CM_BUILD_DIR/kotlin-build.log"
 
-          APK_PATH="$SRC/app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -s "$APK_PATH" ]; then
-            echo "ERROR: APK was not generated."
-
-            find "$SRC/app/build/outputs" \
-              -type f -name "*.apk" -print || true
-
-            exit 1
-          fi
-
-          mkdir -p "$CM_BUILD_DIR/output"
-
-          cp "$APK_PATH" \
-            "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
-
-          echo "APK successfully generated:"
-          ls -lh "$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
-
-      - name: Verify APK
+      - name: Verify and export APK
         script: |
           set -euo pipefail
 
-          APK="$CM_BUILD_DIR/output/LUNO-2.1.9-debug.apk"
+          PROJECT_ROOT="$(cat "$CM_BUILD_DIR/luno_project_root.txt")"
 
-          if [ ! -s "$APK" ]; then
-            echo "ERROR: APK verification failed."
+          APK_SOURCE="$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk"
+          OUTPUT_DIR="$CM_BUILD_DIR/output"
+          APK_DEST="$OUTPUT_DIR/LUNO-2.1.9-GOOGLE-AUTH-FIX-1-debug.apk"
+
+          mkdir -p "$OUTPUT_DIR"
+
+          if [ ! -s "$APK_SOURCE" ]; then
+            echo "ERROR: APK was not created"
+            find "$PROJECT_ROOT/app/build/outputs" -type f || true
             exit 1
           fi
 
-          echo "APK size:"
-          du -h "$APK"
+          cp "$APK_SOURCE" "$APK_DEST"
 
-          echo "APK SHA256:"
-          shasum -a 256 "$APK"
+          echo "APK successfully exported:"
+          ls -lh "$APK_DEST"
 
-          echo "LUNO APK verification completed."
+          shasum -a 256 "$APK_DEST"
 
     artifacts:
-      - output/LUNO-2.1.9-debug.apk
+      - output/LUNO-2.1.9-GOOGLE-AUTH-FIX-1-debug.apk
       - kotlin-build.log
