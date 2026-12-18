@@ -1,77 +1,60 @@
 workflows:
-  luno-debug:
-    name: LUNO 2.1.9 - Google Auth Config Validated
+  axion-engine-android:
+    name: Build AXION ENGINE APK
+    max_build_duration: 60
     instance_type: mac_mini_m2
 
     environment:
-      groups:
-        - Luno_confing
-      vars:
-        ZIP_FILE: "LUNO-2.1.9-GOOGLE-AUTH-CONFIG-VALIDATED-1.zip"
-        APK_NAME: "LUNO-2.1.9-GOOGLE-AUTH-CONFIG-VALIDATED-1-debug.apk"
       java: 17
 
     scripts:
-      - name: Check required variables
+      - name: Check archive
         script: |
           set -e
-          : "${SUPABASE_URL:?Missing SUPABASE_URL}"
-          : "${SUPABASE_ANON_KEY:?Missing SUPABASE_ANON_KEY}"
-          : "${GOOGLE_WEB_CLIENT_ID:?Missing GOOGLE_WEB_CLIENT_ID}"
-          test -f "$CM_BUILD_DIR/$ZIP_FILE" || {
-            echo "ERROR: ZIP file not found: $ZIP_FILE"
-            ls -la "$CM_BUILD_DIR"
+          test -f AXION_ENGINE_0.1.0.zip || {
+            echo "ERROR: ZIP archive not found"
+            ls -lah
             exit 1
           }
 
-      - name: Extract LUNO project
+      - name: Extract project
         script: |
           set -e
-          mkdir -p "$CM_BUILD_DIR/.luno_source"
-          unzip -q "$CM_BUILD_DIR/$ZIP_FILE" -d "$CM_BUILD_DIR/.luno_source"
+          mkdir -p extracted
+          unzip -q AXION_ENGINE_0.1.0.zip -d extracted
 
-          PROJECT_DIR="$(find "$CM_BUILD_DIR/.luno_source" \
-            -type f \( -name settings.gradle.kts -o -name settings.gradle \) \
-            -print -quit | xargs dirname)"
+      - name: Find Android project
+        script: |
+          set -e
+          GRADLEW=$(find extracted -name gradlew -type f | head -n 1)
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Gradle project not found in ZIP"
+          if [ -z "$GRADLEW" ]; then
+            echo "ERROR: gradlew not found"
             exit 1
           fi
 
+          PROJECT_DIR=$(dirname "$GRADLEW")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$CM_ENV"
-          echo "Found project: $PROJECT_DIR"
+          chmod +x "$GRADLEW"
 
-      - name: Configure Android and Gradle
-        script: |
-          set -e
-          export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-
-          if ! command -v gradle >/dev/null 2>&1; then
-            mkdir -p "$HOME/.gradle/codemagic"
-            cd "$HOME/.gradle/codemagic"
-            curl -L https://services.gradle.org/distributions/gradle-8.13-bin.zip -o gradle.zip
-            unzip -q -o gradle.zip
-            echo "PATH=$HOME/.gradle/codemagic/gradle-8.13/bin:$PATH" >> "$CM_ENV"
-          fi
-
-      - name: Build LUNO Debug APK
+      - name: Build Debug APK
         script: |
           set -e
           cd "$PROJECT_DIR"
+          ./gradlew --no-daemon clean assembleDebug
 
-          export ORG_GRADLE_PROJECT_SUPABASE_URL="$SUPABASE_URL"
-          export ORG_GRADLE_PROJECT_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
-          export ORG_GRADLE_PROJECT_GOOGLE_WEB_CLIENT_ID="$GOOGLE_WEB_CLIENT_ID"
-
-          gradle --no-daemon --stacktrace clean assembleDebug \
-            2>&1 | tee "$CM_BUILD_DIR/kotlin-build.log"
-
+      - name: Collect APK
+        script: |
+          set -e
           mkdir -p "$CM_BUILD_DIR/output"
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            "$CM_BUILD_DIR/output/$APK_NAME"
+
+          find "$PROJECT_DIR" \
+            -path "*/build/outputs/apk/*" \
+            -name "*.apk" \
+            -exec cp {} "$CM_BUILD_DIR/output/" \;
+
+          test -n "$(ls -A "$CM_BUILD_DIR/output")"
 
     artifacts:
       - output/*.apk
-      - kotlin-build.log
+      - "**/build/reports/**/*"
