@@ -32,63 +32,70 @@ jobs:
       - name: Find Android SDK Manager
         shell: bash
         run: |
-          set -e
-
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
             -type f -name sdkmanager -print -quit)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
-            find "$ANDROID_HOME/cmdline-tools" -maxdepth 5 -type f
+            echo "SDK Manager not found"
             exit 1
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
           bash "$SDKMANAGER" --version
 
-      - name: Accept Android licenses
-        shell: bash
-        run: |
-          yes | bash "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" --licenses || true
-
       - name: Install Android packages
-        shell: bash
         run: |
-          bash "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" \
-            --install \
-            "platform-tools" \
+          bash "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            --install "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Verify Android SDK
-        run: |
-          test -d "$ANDROID_HOME/platform-tools"
-          test -d "$ANDROID_HOME/platforms/android-34"
-          test -d "$ANDROID_HOME/build-tools/34.0.0"
-          echo "Android SDK ready"
-
-      - name: Download Godot 4.3
+      - name: Extract game project
+        shell: bash
         run: |
           set -e
 
+          ZIP=$(find . -maxdepth 2 -name \
+            "DESTRUCTION-ULTIMATE-V0.3-PLAYABLE-PROTOTYPE.zip" \
+            -print -quit)
+
+          if [ -z "$ZIP" ]; then
+            echo "Game ZIP not found"
+            exit 1
+          fi
+
+          mkdir -p game
+          unzip -q "$ZIP" -d game
+
+          echo "Extracted files:"
+          find game -maxdepth 4 -type f
+
+          PROJECT=$(find game -name project.godot \
+            -type f -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: ZIP does not contain project.godot"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Download Godot 4.3
+        run: |
           wget -q \
             https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
             -O godot.zip
 
           unzip -q godot.zip
-
           sudo install -m 755 \
             Godot_v4.3-stable_linux.x86_64 \
             /usr/local/bin/godot
 
           godot --version
 
-      - name: Install Godot export templates
+      - name: Install Godot templates
         run: |
-          set -e
-
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
 
           wget -q \
@@ -101,64 +108,20 @@ jobs:
           cp -r /tmp/godot-templates/templates/. \
             ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Find and validate Godot project
-        shell: bash
+      - name: Validate game project
         run: |
-          set -e
+          test -f "$PROJECT_DIR/project.godot"
+          test -f "$PROJECT_DIR/export_presets.cfg"
 
-          echo "Searching for project.godot..."
+          echo "Godot project found"
 
-          PROJECT_FILE=$(find . \
-            -type f \
-            -name project.godot \
-            -not -path "./.git/*" \
-            -print -quit)
-
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: project.godot not found"
-            find . -maxdepth 5 -type f
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-
-          echo "Project found: $PROJECT_DIR"
-
-          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
-            echo "ERROR: export_presets.cfg missing"
-            exit 1
-          fi
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Godot project validation passed"
-
-      - name: Import Godot project
-        shell: bash
+      - name: Import project
         run: |
-          set -e
           godot --headless --editor \
             --path "$PROJECT_DIR" --quit
 
-      - name: Check Android export preset
-        shell: bash
-        run: |
-          set -e
-
-          if ! grep -q 'name="Android"' \
-            "$PROJECT_DIR/export_presets.cfg"; then
-            echo "ERROR: Android export preset not found"
-            cat "$PROJECT_DIR/export_presets.cfg"
-            exit 1
-          fi
-
-          echo "Android preset found"
-
       - name: Export Android APK
-        shell: bash
         run: |
-          set -e
-
           mkdir -p build
 
           godot --headless \
@@ -167,15 +130,9 @@ jobs:
             "$GITHUB_WORKSPACE/build/DESTRUCTION-ULTIMATE.apk"
 
       - name: Verify APK
-        shell: bash
         run: |
-          set -e
-
           test -s build/DESTRUCTION-ULTIMATE.apk
-
           ls -lh build/DESTRUCTION-ULTIMATE.apk
-
-          echo "APK successfully created"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -183,4 +140,3 @@ jobs:
           name: DESTRUCTION-ULTIMATE-ANDROID
           path: build/DESTRUCTION-ULTIMATE.apk
           if-no-files-found: error
-          retention-days: 14
