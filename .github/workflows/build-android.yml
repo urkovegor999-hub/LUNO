@@ -20,10 +20,10 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-      - name: Checkout project
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -44,23 +44,17 @@ jobs:
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-          echo "Found SDK Manager: $SDKMANAGER"
-
           bash "$SDKMANAGER" --version
 
       - name: Accept Android licenses
         shell: bash
         run: |
-          set -e
           yes | bash "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Install Android packages
         shell: bash
         run: |
-          set -e
-
           bash "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" \
             --install \
@@ -73,7 +67,7 @@ jobs:
           test -d "$ANDROID_HOME/platform-tools"
           test -d "$ANDROID_HOME/platforms/android-34"
           test -d "$ANDROID_HOME/build-tools/34.0.0"
-          echo "Android SDK is ready"
+          echo "Android SDK ready"
 
       - name: Download Godot 4.3
         run: |
@@ -107,37 +101,81 @@ jobs:
           cp -r /tmp/godot-templates/templates/. \
             ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Validate project files
+      - name: Find and validate Godot project
+        shell: bash
         run: |
           set -e
 
-          test -f project.godot
-          test -f export_presets.cfg
+          echo "Searching for project.godot..."
 
-          echo "Project files found"
+          PROJECT_FILE=$(find . \
+            -type f \
+            -name project.godot \
+            -not -path "./.git/*" \
+            -print -quit)
 
-      - name: Import and check Godot project
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: project.godot not found"
+            find . -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+
+          echo "Project found: $PROJECT_DIR"
+
+          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
+            echo "ERROR: export_presets.cfg missing"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Godot project validation passed"
+
+      - name: Import Godot project
+        shell: bash
         run: |
-          godot --headless --editor --path . --quit
+          set -e
+          godot --headless --editor \
+            --path "$PROJECT_DIR" --quit
+
+      - name: Check Android export preset
+        shell: bash
+        run: |
+          set -e
+
+          if ! grep -q 'name="Android"' \
+            "$PROJECT_DIR/export_presets.cfg"; then
+            echo "ERROR: Android export preset not found"
+            cat "$PROJECT_DIR/export_presets.cfg"
+            exit 1
+          fi
+
+          echo "Android preset found"
 
       - name: Export Android APK
+        shell: bash
         run: |
           set -e
 
           mkdir -p build
 
-          godot --headless --path . \
+          godot --headless \
+            --path "$PROJECT_DIR" \
             --export-debug "Android" \
-            build/DESTRUCTION-ULTIMATE.apk
+            "$GITHUB_WORKSPACE/build/DESTRUCTION-ULTIMATE.apk"
 
       - name: Verify APK
+        shell: bash
         run: |
           set -e
 
           test -s build/DESTRUCTION-ULTIMATE.apk
 
           ls -lh build/DESTRUCTION-ULTIMATE.apk
-          echo "APK successfully exported"
+
+          echo "APK successfully created"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -145,3 +183,4 @@ jobs:
           name: DESTRUCTION-ULTIMATE-ANDROID
           path: build/DESTRUCTION-ULTIMATE.apk
           if-no-files-found: error
+          retention-days: 14
