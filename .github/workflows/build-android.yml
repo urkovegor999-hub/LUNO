@@ -23,7 +23,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,21 +32,31 @@ jobs:
       - name: Find Android SDK Manager
         shell: bash
         run: |
+          set -e
+
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
             -type f -name sdkmanager -print -quit)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "SDK Manager not found"
+            echo "ERROR: Android SDK Manager not found"
             exit 1
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
           bash "$SDKMANAGER" --version
 
-      - name: Install Android packages
+      - name: Install Android SDK packages
+        shell: bash
         run: |
-          bash "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
-            --install "platform-tools" \
+          set -e
+
+          yes | bash "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" --licenses || true
+
+          bash "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --install \
+            "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
@@ -55,47 +65,54 @@ jobs:
         run: |
           set -e
 
-          ZIP=$(find . -maxdepth 2 -name \
+          ZIP=$(find . -maxdepth 3 -name \
             "DESTRUCTION-ULTIMATE-V0.3-PLAYABLE-PROTOTYPE.zip" \
             -print -quit)
 
           if [ -z "$ZIP" ]; then
-            echo "Game ZIP not found"
+            echo "ERROR: Game ZIP not found"
             exit 1
           fi
 
           mkdir -p game
           unzip -q "$ZIP" -d game
 
-          echo "Extracted files:"
-          find game -maxdepth 4 -type f
-
           PROJECT=$(find game -name project.godot \
             -type f -print -quit)
 
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: ZIP does not contain project.godot"
+            echo "ERROR: project.godot not found inside ZIP"
+            find game -maxdepth 5 -type f
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
+          echo "Project directory: $PROJECT_DIR"
+
       - name: Download Godot 4.3
+        shell: bash
         run: |
+          set -e
+
           wget -q \
             https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
             -O godot.zip
 
           unzip -q godot.zip
+
           sudo install -m 755 \
             Godot_v4.3-stable_linux.x86_64 \
             /usr/local/bin/godot
 
           godot --version
 
-      - name: Install Godot templates
+      - name: Install Godot export templates
+        shell: bash
         run: |
+          set -e
+
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
 
           wget -q \
@@ -108,29 +125,61 @@ jobs:
           cp -r /tmp/godot-templates/templates/. \
             ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Validate game project
+      - name: Configure Godot Android SDK
+        shell: bash
         run: |
+          set -e
+
+          mkdir -p "$HOME/.config/godot"
+
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+          echo "Godot Android paths configured"
+
+      - name: Validate Godot project
+        shell: bash
+        run: |
+          set -e
+
           test -f "$PROJECT_DIR/project.godot"
           test -f "$PROJECT_DIR/export_presets.cfg"
 
-          echo "Godot project found"
+          echo "Project files found"
 
-      - name: Import project
-        run: |
           godot --headless --editor \
             --path "$PROJECT_DIR" --quit
 
-      - name: Export Android APK
+      - name: Diagnose Android export
+        shell: bash
         run: |
-          mkdir -p build
+          echo "========== JAVA =========="
+          java -version
+          echo "JAVA_HOME=$JAVA_HOME"
 
-          godot --headless \
+          echo "========== ANDROID SDK =========="
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls -la "$ANDROID_HOME"
+
+          echo "========== EXPORT PRESET =========="
+          cat "$PROJECT_DIR/export_presets.cfg"
+
+          echo "========== GODOT ANDROID EXPORT =========="
+          godot --headless --verbose \
             --path "$PROJECT_DIR" \
             --export-debug "Android" \
             "$GITHUB_WORKSPACE/build/DESTRUCTION-ULTIMATE.apk"
 
       - name: Verify APK
+        shell: bash
         run: |
+          set -e
+
           test -s build/DESTRUCTION-ULTIMATE.apk
           ls -lh build/DESTRUCTION-ULTIMATE.apk
 
@@ -140,3 +189,4 @@ jobs:
           name: DESTRUCTION-ULTIMATE-ANDROID
           path: build/DESTRUCTION-ULTIMATE.apk
           if-no-files-found: error
+          retention-days: 14
