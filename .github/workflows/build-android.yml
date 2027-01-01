@@ -29,23 +29,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Find Android SDK Manager
+      - name: Find SDK Manager
         shell: bash
         run: |
           set -e
-
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
             -type f -name sdkmanager -print -quit)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: Android SDK Manager not found"
+            echo "SDK Manager not found"
             exit 1
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          bash "$SDKMANAGER" --version
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK
         shell: bash
         run: |
           set -e
@@ -58,9 +56,12 @@ jobs:
             --install \
             "platform-tools" \
             "platforms;android-34" \
-            "build-tools;34.0.0"
+            "build-tools;34.0.0" \
+            "cmdline-tools;latest" \
+            "ndk;23.2.8568313" \
+            "cmake;3.10.2.4988404"
 
-      - name: Extract game project
+      - name: Extract project
         shell: bash
         run: |
           set -e
@@ -70,7 +71,7 @@ jobs:
             -print -quit)
 
           if [ -z "$ZIP" ]; then
-            echo "ERROR: Game ZIP not found"
+            echo "Game ZIP not found"
             exit 1
           fi
 
@@ -81,7 +82,7 @@ jobs:
             -type f -print -quit)
 
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found inside ZIP"
+            echo "project.godot not found"
             find game -maxdepth 5 -type f
             exit 1
           fi
@@ -89,7 +90,7 @@ jobs:
           PROJECT_DIR=$(dirname "$PROJECT")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project directory: $PROJECT_DIR"
+          echo "Project: $PROJECT_DIR"
 
       - name: Download Godot 4.3
         shell: bash
@@ -108,12 +109,13 @@ jobs:
 
           godot --version
 
-      - name: Install Godot export templates
+      - name: Install export templates
         shell: bash
         run: |
           set -e
 
-          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          mkdir -p \
+            "$HOME/.local/share/godot/export_templates/4.3.stable"
 
           wget -q \
             https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
@@ -123,16 +125,67 @@ jobs:
           unzip -q templates.tpz -d /tmp/godot-templates
 
           cp -r /tmp/godot-templates/templates/. \
-            ~/.local/share/godot/export_templates/4.3.stable/
+            "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
-      - name: Configure Godot Android SDK
+      - name: Enable Android texture compression
+        shell: bash
+        run: |
+          set -e
+
+          python3 - <<'PY'
+          import os
+
+          path = os.path.join(
+              os.environ["PROJECT_DIR"], "project.godot"
+          )
+
+          with open(path, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+
+          section = "[rendering]"
+          key = "textures/vram_compression/import_etc2_astc"
+          setting = key + "=true"
+
+          found_section = False
+          inserted = False
+          result = []
+
+          for line in lines:
+              if line.strip() == section:
+                  found_section = True
+                  result.append(line)
+                  result.append(setting + "\n")
+                  inserted = True
+                  continue
+
+              if line.strip().startswith(key + "="):
+                  result.append(setting + "\n")
+                  inserted = True
+              else:
+                  result.append(line)
+
+          if not inserted:
+              if found_section:
+                  result.append(setting + "\n")
+              else:
+                  result.extend(["\n", section + "\n", setting + "\n"])
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.writelines(result)
+
+          print("ETC2/ASTC compression enabled")
+          PY
+
+          grep -A 8 '^\[rendering\]' "$PROJECT_DIR/project.godot"
+
+      - name: Configure Godot Android paths
         shell: bash
         run: |
           set -e
 
           mkdir -p "$HOME/.config/godot"
 
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
@@ -140,36 +193,32 @@ jobs:
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
 
-          echo "Godot Android paths configured"
+          echo "Godot settings:"
+          cat "$HOME/.config/godot/editor_settings-4.3.tres"
 
-      - name: Validate Godot project
+          test -x "$JAVA_HOME/bin/java"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+
+      - name: Import Godot project
         shell: bash
         run: |
           set -e
 
-          test -f "$PROJECT_DIR/project.godot"
-          test -f "$PROJECT_DIR/export_presets.cfg"
-
-          echo "Project files found"
+          godot --headless --editor \
+            --path "$PROJECT_DIR" \
+            --import
 
           godot --headless --editor \
-            --path "$PROJECT_DIR" --quit
+            --path "$PROJECT_DIR" \
+            --quit
 
-      - name: Diagnose Android export
+      - name: Export Android APK
         shell: bash
         run: |
-          echo "========== JAVA =========="
-          java -version
-          echo "JAVA_HOME=$JAVA_HOME"
+          set -e
 
-          echo "========== ANDROID SDK =========="
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls -la "$ANDROID_HOME"
+          mkdir -p "$GITHUB_WORKSPACE/build"
 
-          echo "========== EXPORT PRESET =========="
-          cat "$PROJECT_DIR/export_presets.cfg"
-
-          echo "========== GODOT ANDROID EXPORT =========="
           godot --headless --verbose \
             --path "$PROJECT_DIR" \
             --export-debug "Android" \
@@ -180,7 +229,11 @@ jobs:
         run: |
           set -e
 
-          test -s build/DESTRUCTION-ULTIMATE.apk
+          if [ ! -s build/DESTRUCTION-ULTIMATE.apk ]; then
+            echo "APK was not generated"
+            exit 1
+          fi
+
           ls -lh build/DESTRUCTION-ULTIMATE.apk
 
       - name: Upload APK
