@@ -1,5 +1,5 @@
 
-name: DESTRUCTION ULTIMATE - Android APK
+name: DESTRUCTION ULTIMATE 1.0.0 - Android Build
 
 on:
   workflow_dispatch:
@@ -17,139 +17,318 @@ concurrency:
 
 jobs:
   build:
-    name: Build DESTRUCTION ULTIMATE APK
+    name: Build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
+    env:
+      GODOT_VERSION: "4.3"
+      APK_NAME: "DESTRUCTION-ULTIMATE-1.0.0.apk"
+
     steps:
-      - name: Checkout project
+
+      # ==========================================
+      # 1. DOWNLOAD REPOSITORY
+      # ==========================================
+
+      - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # ==========================================
+      # 2. JAVA
+      # ==========================================
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
+
+      # ==========================================
+      # 3. SYSTEM DEPENDENCIES
+      # ==========================================
 
       - name: Install system dependencies
+        shell: bash
         run: |
+          set -e
+
           sudo apt-get update
-          sudo apt-get install -y wget unzip python3
+
+          sudo apt-get install -y \
+            wget \
+            unzip \
+            zip \
+            python3 \
+            file \
+            curl \
+            git
+
+      # ==========================================
+      # 4. ANDROID SDK
+      # ==========================================
 
       - name: Find Android SDK
         shell: bash
         run: |
+          set -e
+
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
 
           if [ ! -d "$SDK" ]; then
-            echo "::error::Android SDK directory not found"
+            echo "::error::Android SDK not found"
             exit 1
           fi
 
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
-          echo "Android SDK: $SDK"
+          echo "Android SDK found: $SDK"
 
-      - name: Install Android components
+      # ==========================================
+      # 5. SDK COMPONENTS
+      # ==========================================
+
+      - name: Install Android SDK components
         shell: bash
         run: |
+          set -e
+
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager -print -quit)
+            -type f \
+            -name sdkmanager \
+            -print -quit 2>/dev/null || true)
 
           if [ -z "$SDKMANAGER" ]; then
             echo "::error::sdkmanager not found"
             exit 1
           fi
 
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+          echo "Using SDK manager: $SDKMANAGER"
 
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --licenses || true
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Download official Godot 4.3
+      # ==========================================
+      # 6. DOWNLOAD GODOT
+      # ==========================================
+
+      - name: Download Godot Engine
         shell: bash
         run: |
-          wget -q \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
-            -O godot.zip
+          set -e
 
-          unzip -q godot.zip -d godot-bin
+          URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
 
-          chmod +x godot-bin/Godot_v4.3-stable_linux.x86_64
+          wget -q "$URL" -O godot.zip
 
-          echo "GODOT=$GITHUB_WORKSPACE/godot-bin/Godot_v4.3-stable_linux.x86_64" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/godot"
 
-      - name: Download official Android export templates
+          unzip -q godot.zip \
+            -d "$RUNNER_TEMP/godot"
+
+          GODOT="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+
+          chmod +x "$GODOT"
+
+          "$GODOT" --version
+
+          echo "GODOT=$GODOT" >> "$GITHUB_ENV"
+
+      # ==========================================
+      # 7. GODOT ANDROID EXPORT TEMPLATES
+      # ==========================================
+
+      - name: Download Android export templates
         shell: bash
         run: |
-          wget -q \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
-            -O templates.tpz
+          set -e
 
-          mkdir templates
-          unzip -q templates.tpz -d templates
+          URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
 
-          TARGET="$HOME/.local/share/godot/export_templates/4.3.stable"
+          wget -q "$URL" -O templates.tpz
+
+          mkdir -p "$RUNNER_TEMP/templates"
+
+          unzip -q templates.tpz \
+            -d "$RUNNER_TEMP/templates"
+
+          TARGET="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
 
           mkdir -p "$TARGET"
-          cp -a templates/templates/. "$TARGET/"
 
-          test -f "$TARGET/android_debug.apk"
-          test -f "$TARGET/android_release.apk"
+          cp -a "$RUNNER_TEMP/templates/templates/." "$TARGET/"
 
-      - name: Find game project
+          echo "Installed templates:"
+          ls -lh "$TARGET"
+
+          test -s "$TARGET/android_debug.apk"
+          test -s "$TARGET/android_release.apk"
+
+      # ==========================================
+      # 8. SEARCH GODOT PROJECT
+      # ==========================================
+
+      - name: Find and extract game project
         id: project
         shell: bash
         run: |
+          set -e
+
+          echo "Searching repository for project.godot"
+
+          PROJECT=""
+
+          # First search in existing folders.
+
           PROJECT=$(find . \
+            -type f \
             -name project.godot \
             -not -path '*/.git/*' \
             -not -path '*/.godot/*' \
             -print -quit)
 
+          # If project is missing, search ZIP archives.
+
           if [ -z "$PROJECT" ]; then
-            echo "::error::project.godot not found"
-            exit 1
+
+            echo "Project not found directly."
+            echo "Searching ZIP archives..."
+
+            mkdir -p "$RUNNER_TEMP/game_archives"
+
+            while IFS= read -r -d '' ARCHIVE; do
+
+              echo "Extracting archive: $ARCHIVE"
+
+              DEST="$RUNNER_TEMP/game_archives/$(basename "$ARCHIVE" .zip)"
+
+              mkdir -p "$DEST"
+
+              unzip -oq "$ARCHIVE" -d "$DEST"
+
+              PROJECT=$(find "$DEST" \
+                -type f \
+                -name project.godot \
+                -print -quit)
+
+              if [ -n "$PROJECT" ]; then
+                echo "Game project found inside ZIP."
+                break
+              fi
+
+            done < <(
+              find . \
+                -type f \
+                -iname '*.zip' \
+                -not -path '*/.git/*' \
+                -print0
+            )
+
           fi
 
-          DIR=$(dirname "$PROJECT")
+          # Final validation.
 
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          if [ -z "$PROJECT" ]; then
+
+            echo "::error::Godot project not found in repository or ZIP archives."
+
+            echo "Repository files:"
+            find . -maxdepth 5 -type f | head -250
+
+            exit 1
+
+          fi
+
+          PROJECT_DIR="$(dirname "$PROJECT")"
+
           echo "Found project: $PROJECT"
+          echo "Project directory: $PROJECT_DIR"
+
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          echo "Project contents:"
+          ls -la "$PROJECT_DIR"
+
+      # ==========================================
+      # 9. VALIDATE PROJECT
+      # ==========================================
+
+      - name: Validate Godot project
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
+        run: |
+          set -e
+
+          test -f "$PROJECT_DIR/project.godot"
+
+          echo "Checking project configuration..."
+
+          grep -n "config_version" \
+            "$PROJECT_DIR/project.godot" || true
+
+          echo "Project file exists."
+
+          echo "Checking scenes and scripts..."
+
+          find "$PROJECT_DIR" \
+            -type f \
+            \( -name '*.tscn' -o -name '*.gd' -o -name '*.cs' \) \
+            | head -100
+
+      # ==========================================
+      # 10. VALIDATE ANDROID PRESET
+      # ==========================================
 
       - name: Validate Android export preset
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
         run: |
+          set -e
+
           PRESET="$PROJECT_DIR/export_presets.cfg"
 
           if [ ! -f "$PRESET" ]; then
-            echo "::error::export_presets.cfg missing"
+            echo "::error::export_presets.cfg is missing"
             exit 1
           fi
 
-          grep -q 'name="Android"' "$PRESET" || {
-            echo "::error::Android export preset missing"
+          if ! grep -q 'name="Android"' "$PRESET"; then
+            echo "::error::Android export preset is missing"
             exit 1
-          }
+          fi
 
-          grep -q 'platform="Android"' "$PRESET" || {
-            echo "::error::Invalid Android preset"
+          if ! grep -q 'platform="Android"' "$PRESET"; then
+            echo "::error::Android platform configuration is missing"
             exit 1
-          }
+          fi
 
-      - name: Prepare debug signing
+          echo "Android export preset found."
+
+      # ==========================================
+      # 11. DEBUG KEYSTORE
+      # ==========================================
+
+      - name: Prepare Android debug keystore
         shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.project.outputs.dir }}
         run: |
+          set -e
+
           mkdir -p "$HOME/.android"
 
-          keytool -genkeypair -noprompt \
+          keytool -genkeypair \
+            -noprompt \
             -keystore "$HOME/.android/debug.keystore" \
             -storepass android \
             -alias androiddebugkey \
@@ -159,69 +338,114 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
+          test -s "$HOME/.android/debug.keystore"
 
-          path = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
-          data = path.read_text()
+          echo "Debug keystore created."
 
-          matches = list(re.finditer(
-              r'(?m)^\[preset\.(\d+)\]\s*$',
-              data
-          ))
+      # ==========================================
+      # 12. CONFIGURE ANDROID SIGNING
+      # ==========================================
 
-          for i, match in enumerate(matches):
-              start = match.start()
-              end = matches[i + 1].start() if i + 1 < len(matches) else len(data)
-              block = data[start:end]
-
-              if 'name="Android"' not in block:
-                  continue
-
-              index = match.group(1)
-              options = f"[preset.{index}.options]"
-
-              option_match = re.search(
-                  rf'(?m)^\[preset\.{index}\.options\]\s*\n(.*?)(?=^\[|\Z)',
-                  data,
-                  re.S
-              )
-
-              if not option_match:
-                  raise SystemExit("Android options section missing")
-
-              block = option_match.group(1)
-
-              values = {
-                  "keystore/debug": str(Path.home() / ".android/debug.keystore"),
-                  "keystore/debug_user": "androiddebugkey",
-                  "keystore/debug_password": "android"
-              }
-
-              for key, value in values.items():
-                  line = f'{key}="{value}"'
-                  pattern = rf'(?m)^{re.escape(key)}=.*$'
-
-                  if re.search(pattern, block):
-                      block = re.sub(pattern, lambda _: line, block)
-                  else:
-                      block += "\n" + line
-
-              data = data[:option_match.start(1)] + block + data[option_match.end(1):]
-              path.write_text(data)
-
-              print("Android debug signing configured")
-              break
-          else:
-              raise SystemExit("Android preset not found")
-          PY
-
-      - name: Import game resources
+      - name: Configure Android debug signing
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
         run: |
+          set -e
+
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
+
+          data = path.read_text()
+
+          preset_matches = list(re.finditer(
+              r'(?m)^\[preset\.(\d+)\]\s*$',
+              data
+          ))
+
+          android_index = None
+
+          for match in preset_matches:
+              start = match.start()
+              next_matches = [
+                  item.start()
+                  for item in preset_matches
+                  if item.start() > start
+              ]
+
+              end = min(next_matches) if next_matches else len(data)
+              block = data[start:end]
+
+              if 'name="Android"' in block:
+                  android_index = match.group(1)
+                  break
+
+          if android_index is None:
+              raise SystemExit("Android preset not found")
+
+          pattern = (
+              rf'(?ms)^\[preset\.{android_index}\.options\]\s*\n'
+              rf'(.*?)(?=^\[|\Z)'
+          )
+
+          match = re.search(pattern, data)
+
+          if not match:
+              raise SystemExit("Android export options not found")
+
+          block = match.group(1)
+
+          values = {
+              "keystore/debug": str(
+                  Path.home() / ".android/debug.keystore"
+              ),
+              "keystore/debug_user": "androiddebugkey",
+              "keystore/debug_password": "android"
+          }
+
+          for key, value in values.items():
+
+              line = f'{key}="{value}"'
+
+              key_pattern = (
+                  rf'(?m)^{re.escape(key)}=.*$'
+              )
+
+              if re.search(key_pattern, block):
+                  block = re.sub(
+                      key_pattern,
+                      lambda _: line,
+                      block
+                  )
+              else:
+                  block += "\n" + line
+
+          data = (
+              data[:match.start(1)]
+              + block
+              + data[match.end(1):]
+          )
+
+          path.write_text(data)
+
+          print("Android signing configured.")
+          PY
+
+      # ==========================================
+      # 13. IMPORT RESOURCES
+      # ==========================================
+
+      - name: Import Godot project resources
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
+        run: |
+          set -e
+
           "$GODOT" \
             --headless \
             --editor \
@@ -229,32 +453,77 @@ jobs:
             --import \
             --quit
 
+          echo "Godot resource import completed."
+
+      # ==========================================
+      # 14. VALIDATE PROJECT
+      # ==========================================
+
+      - name: Validate project startup
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
+        run: |
+          set -e
+
+          "$GODOT" \
+            --headless \
+            --path "$PROJECT_DIR" \
+            --quit-after 5
+
+          echo "Project startup check completed."
+
+      # ==========================================
+      # 15. BUILD APK
+      # ==========================================
+
       - name: Build Android APK
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
         run: |
-          mkdir -p build
+          set -e
+
+          mkdir -p "$GITHUB_WORKSPACE/build"
 
           "$GODOT" \
             --headless \
             --path "$PROJECT_DIR" \
             --export-debug \
             "Android" \
-            "$GITHUB_WORKSPACE/build/DESTRUCTION-ULTIMATE-1.0.0.apk"
+            "$GITHUB_WORKSPACE/build/$APK_NAME"
+
+          echo "APK export completed."
+
+      # ==========================================
+      # 16. VERIFY APK
+      # ==========================================
 
       - name: Verify APK
         shell: bash
         run: |
-          APK="build/DESTRUCTION-ULTIMATE-1.0.0.apk"
+          set -e
+
+          APK="$GITHUB_WORKSPACE/build/$APK_NAME"
 
           if [ ! -s "$APK" ]; then
             echo "::error::APK was not generated"
             exit 1
           fi
 
+          echo "APK information:"
           file "$APK"
+
+          echo "APK size:"
           ls -lh "$APK"
+
+          unzip -t "$APK"
+
+          echo "APK archive validation passed."
+
+      # ==========================================
+      # 17. UPLOAD APK
+      # ==========================================
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
@@ -263,3 +532,29 @@ jobs:
           path: build/DESTRUCTION-ULTIMATE-1.0.0.apk
           if-no-files-found: error
           retention-days: 30
+
+      # ==========================================
+      # 18. BUILD SUMMARY
+      # ==========================================
+
+      - name: Build summary
+        if: success()
+        shell: bash
+        run: |
+          echo "## DESTRUCTION ULTIMATE 1.0.0" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Android APK successfully exported." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "File: $APK_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "Platform: Android" >> "$GITHUB_STEP_SUMMARY"
+          echo "Engine: Godot $GODOT_VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          echo "## Android build failed" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Check the failed step above." >> "$GITHUB_STEP_SUMMARY"
+          echo "Godot version: $GODOT_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Runner: Ubuntu Android build" >> "$GITHUB_STEP_SUMMARY"
