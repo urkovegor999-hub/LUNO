@@ -1,5 +1,5 @@
 
-name: Build DESTRUCTION ULTIMATE Android APK
+name: DESTRUCTION ULTIMATE - ANDROID APK
 
 on:
   workflow_dispatch:
@@ -11,13 +11,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: destruction-ultimate-android
+  cancel-in-progress: true
+
 jobs:
-  build-android:
+  build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout repository
+      - name: Checkout project
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -26,45 +31,85 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android components
+      - name: Find Android SDK
+        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
 
-      - name: Install Godot 4.3
+      - name: Install Android SDK components
+        shell: bash
         run: |
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O godot.zip
-          unzip -q godot.zip -d godot
-          chmod +x godot/Godot_v4.3-stable_linux.x86_64
+          SDK="${ANDROID_HOME}"
 
-      - name: Install Godot export templates
-        run: |
-          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O templates.tpz
-          mkdir templates
-          unzip -q templates.tpz -d templates
-          cp -a templates/templates/. ~/.local/share/godot/export_templates/4.3.stable/
+          SDKMANAGER=$(find "$SDK/cmdline-tools" \
+            -type f -name sdkmanager -print -quit 2>/dev/null || true)
 
-      - name: Find game project
-        id: project
-        run: |
-          PROJECT=$(find . -name project.godot -not -path './.git/*' -print -quit)
-
-          if [ -z "$PROJECT" ]; then
-            echo "::error::project.godot not found. Upload the complete Godot game project."
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::Android SDK command-line tools not found."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT")
-          echo "path=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Found project: $PROJECT_DIR"
+          echo "Using: $SDKMANAGER"
 
-      - name: Prepare Android keystore
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$SDK" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+      - name: Find Godot project
+        id: project
+        shell: bash
+        run: |
+          PROJECT=$(find . \
+            -name project.godot \
+            -not -path '*/.git/*' \
+            -not -path '*/.godot/*' \
+            -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "::error::Godot project not found."
+            exit 1
+          fi
+
+          DIR=$(dirname "$PROJECT")
+          echo "path=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Project: $DIR"
+
+      - name: Download Godot 4.3
+        shell: bash
+        run: |
+          wget -q \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
+            -O godot.zip
+
+          mkdir godot
+          unzip -q godot.zip -d godot
+
+          chmod +x godot/Godot_v4.3-stable_linux.x86_64
+
+      - name: Install Godot Android templates
+        shell: bash
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+
+          wget -q \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
+            -O templates.tpz
+
+          mkdir templates
+          unzip -q templates.tpz -d templates
+
+          cp -a templates/templates/. \
+            ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Prepare debug keystore
+        shell: bash
         run: |
           mkdir -p ~/.android
+
           keytool -genkeypair -v \
             -keystore ~/.android/debug.keystore \
             -storepass android \
@@ -75,34 +120,98 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Configure export preset
+      - name: Configure Android export
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.path }}
         run: |
-          test -f "${{ steps.project.outputs.path }}/export_presets.cfg"
-          python3 -c "from pathlib import Path; p=Path('${{ steps.project.outputs.path }}/export_presets.cfg'); s=p.read_text(); s=s.replace('/root/.android/debug.keystore', str(Path.home()/'.android/debug.keystore')); p.write_text(s)"
-          grep -q 'name="Android"' "${{ steps.project.outputs.path }}/export_presets.cfg"
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
 
-      - name: Import game resources
+          path = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
+
+          if not path.exists():
+              raise SystemExit("export_presets.cfg is missing")
+
+          data = path.read_text()
+
+          match = re.search(
+              r'(?m)^\[preset\.(\d+)\]\s*\n(?:(?!^\[).*\n)*?name="Android"',
+              data
+          )
+
+          if not match:
+              raise SystemExit(
+                  'Android export preset is missing. Create an Android preset in Godot first.'
+              )
+
+          index = match.group(1)
+          section = f"[preset.{index}.options]"
+
+          if section not in data:
+              raise SystemExit("Android export options section is missing.")
+
+          start = data.index(section)
+          end_match = re.search(r'(?m)^\[', data[start + len(section):])
+          end = start + len(section) + end_match.start() if end_match else len(data)
+
+          block = data[start:end]
+
+          values = {
+              "keystore/debug": str(Path.home() / ".android/debug.keystore"),
+              "keystore/debug_user": "androiddebugkey",
+              "keystore/debug_password": "android",
+          }
+
+          for key, value in values.items():
+              pattern = rf'(?m)^{re.escape(key)}=.*$'
+              line = f'{key}="{value}"'
+
+              if re.search(pattern, block):
+                  block = re.sub(pattern, lambda _: line, block)
+              else:
+                  block += line + "\n"
+
+          data = data[:start] + block + data[end:]
+          path.write_text(data)
+
+          print("Android debug export configured.")
+          PY
+
+      - name: Import project resources
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.path }}
         run: |
           godot/Godot_v4.3-stable_linux.x86_64 \
             --headless \
-            --path "${{ steps.project.outputs.path }}" \
-            --editor --import --quit
+            --editor \
+            --path "$PROJECT_DIR" \
+            --import \
+            --quit
 
       - name: Build Android APK
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.path }}
         run: |
           mkdir -p build
+
           godot/Godot_v4.3-stable_linux.x86_64 \
             --headless \
-            --path "${{ steps.project.outputs.path }}" \
-            --export-debug "Android" \
-            build/DESTRUCTION-ULTIMATE-1.0.0.apk
+            --path "$PROJECT_DIR" \
+            --export-debug \
+            "Android" \
+            "$GITHUB_WORKSPACE/build/DESTRUCTION-ULTIMATE-1.0.0.apk"
 
       - name: Verify APK
         run: |
           test -s build/DESTRUCTION-ULTIMATE-1.0.0.apk
           ls -lh build/DESTRUCTION-ULTIMATE-1.0.0.apk
 
-      - name: Upload APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: DESTRUCTION-ULTIMATE-1.0.0-ANDROID
