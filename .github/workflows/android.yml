@@ -1,0 +1,111 @@
+
+name: Build DESTRUCTION ULTIMATE Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android components
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Godot 4.3
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O godot.zip
+          unzip -q godot.zip -d godot
+          chmod +x godot/Godot_v4.3-stable_linux.x86_64
+
+      - name: Install Godot export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O templates.tpz
+          mkdir templates
+          unzip -q templates.tpz -d templates
+          cp -a templates/templates/. ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Find game project
+        id: project
+        run: |
+          PROJECT=$(find . -name project.godot -not -path './.git/*' -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "::error::project.godot not found. Upload the complete Godot game project."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT")
+          echo "path=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Found project: $PROJECT_DIR"
+
+      - name: Prepare Android keystore
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -v \
+            -keystore ~/.android/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Configure export preset
+        run: |
+          test -f "${{ steps.project.outputs.path }}/export_presets.cfg"
+          python3 -c "from pathlib import Path; p=Path('${{ steps.project.outputs.path }}/export_presets.cfg'); s=p.read_text(); s=s.replace('/root/.android/debug.keystore', str(Path.home()/'.android/debug.keystore')); p.write_text(s)"
+          grep -q 'name="Android"' "${{ steps.project.outputs.path }}/export_presets.cfg"
+
+      - name: Import game resources
+        run: |
+          godot/Godot_v4.3-stable_linux.x86_64 \
+            --headless \
+            --path "${{ steps.project.outputs.path }}" \
+            --editor --import --quit
+
+      - name: Build Android APK
+        run: |
+          mkdir -p build
+          godot/Godot_v4.3-stable_linux.x86_64 \
+            --headless \
+            --path "${{ steps.project.outputs.path }}" \
+            --export-debug "Android" \
+            build/DESTRUCTION-ULTIMATE-1.0.0.apk
+
+      - name: Verify APK
+        run: |
+          test -s build/DESTRUCTION-ULTIMATE-1.0.0.apk
+          ls -lh build/DESTRUCTION-ULTIMATE-1.0.0.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DESTRUCTION-ULTIMATE-1.0.0-ANDROID
+          path: build/DESTRUCTION-ULTIMATE-1.0.0.apk
+          if-no-files-found: error
+          retention-days: 30
