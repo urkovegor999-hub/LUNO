@@ -16,101 +16,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  android:
     name: Build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
+    container:
+      image: barichello/godot-ci:4.3.0
 
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Find Android SDK
+      - name: Find game project
         shell: bash
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
-
-      - name: Install Android SDK components
-        shell: bash
-        run: |
-          SDK="${ANDROID_HOME}"
-
-          SDKMANAGER=$(find "$SDK/cmdline-tools" \
-            -type f -name sdkmanager -print -quit 2>/dev/null || true)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::Android SDK command-line tools not found."
-            exit 1
-          fi
-
-          echo "Using: $SDKMANAGER"
-
-          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses || true
-
-          "$SDKMANAGER" --sdk_root="$SDK" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
-
-      - name: Find Godot project
-        id: project
-        shell: bash
-        run: |
-          PROJECT=$(find . \
-            -name project.godot \
+          PROJECT=$(find . -name project.godot \
             -not -path '*/.git/*' \
             -not -path '*/.godot/*' \
             -print -quit)
 
           if [ -z "$PROJECT" ]; then
-            echo "::error::Godot project not found."
+            echo "::error::project.godot not found"
             exit 1
           fi
 
-          DIR=$(dirname "$PROJECT")
-          echo "path=$DIR" >> "$GITHUB_OUTPUT"
-          echo "Project: $DIR"
+          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
+          echo "Found: $PROJECT"
 
-      - name: Download Godot 4.3
+      - name: Check game files
         shell: bash
         run: |
-          wget -q \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
-            -O godot.zip
+          test -f "$PROJECT_DIR/project.godot"
+          test -f "$PROJECT_DIR/scenes/main.tscn"
+          test -f "$PROJECT_DIR/scripts/game.gd"
+          test -f "$PROJECT_DIR/scripts/player.gd"
+          test -f "$PROJECT_DIR/export_presets.cfg"
 
-          mkdir godot
-          unzip -q godot.zip -d godot
-
-          chmod +x godot/Godot_v4.3-stable_linux.x86_64
-
-      - name: Install Godot Android templates
+      - name: Check Android preset
         shell: bash
         run: |
-          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
-
-          wget -q \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
-            -O templates.tpz
-
-          mkdir templates
-          unzip -q templates.tpz -d templates
-
-          cp -a templates/templates/. \
-            ~/.local/share/godot/export_templates/4.3.stable/
+          grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg"
+          grep -q 'platform="Android"' "$PROJECT_DIR/export_presets.cfg"
 
       - name: Prepare debug keystore
         shell: bash
         run: |
           mkdir -p ~/.android
 
-          keytool -genkeypair -v \
+          keytool -genkeypair -noprompt \
             -keystore ~/.android/debug.keystore \
             -storepass android \
             -alias androiddebugkey \
@@ -120,98 +74,71 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Configure Android export
+      - name: Configure debug signing
         shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.project.outputs.path }}
         run: |
           python3 - <<'PY'
-          import os
-          import re
           from pathlib import Path
+          import os, re
 
-          path = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
-
-          if not path.exists():
-              raise SystemExit("export_presets.cfg is missing")
-
-          data = path.read_text()
+          p = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
+          s = p.read_text()
 
           match = re.search(
-              r'(?m)^\[preset\.(\d+)\]\s*\n(?:(?!^\[).*\n)*?name="Android"',
-              data
+              r'(?m)^\[preset\.0\.options\]\s*\n(.*?)(?=^\[|\Z)',
+              s, re.S
           )
 
           if not match:
-              raise SystemExit(
-                  'Android export preset is missing. Create an Android preset in Godot first.'
-              )
+              raise SystemExit("Android preset options not found")
 
-          index = match.group(1)
-          section = f"[preset.{index}.options]"
-
-          if section not in data:
-              raise SystemExit("Android export options section is missing.")
-
-          start = data.index(section)
-          end_match = re.search(r'(?m)^\[', data[start + len(section):])
-          end = start + len(section) + end_match.start() if end_match else len(data)
-
-          block = data[start:end]
-
+          block = match.group(1)
           values = {
               "keystore/debug": str(Path.home() / ".android/debug.keystore"),
               "keystore/debug_user": "androiddebugkey",
-              "keystore/debug_password": "android",
+              "keystore/debug_password": "android"
           }
 
           for key, value in values.items():
-              pattern = rf'(?m)^{re.escape(key)}=.*$'
               line = f'{key}="{value}"'
-
+              pattern = rf'(?m)^{re.escape(key)}=.*$'
               if re.search(pattern, block):
                   block = re.sub(pattern, lambda _: line, block)
               else:
                   block += line + "\n"
 
-          data = data[:start] + block + data[end:]
-          path.write_text(data)
-
-          print("Android debug export configured.")
+          s = s[:match.start(1)] + block + s[match.end(1):]
+          p.write_text(s)
+          print("Debug signing configured")
           PY
 
-      - name: Import project resources
+      - name: Import Godot resources
         shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.project.outputs.path }}
         run: |
-          godot/Godot_v4.3-stable_linux.x86_64 \
-            --headless \
+          godot --headless \
             --editor \
             --path "$PROJECT_DIR" \
             --import \
             --quit
 
-      - name: Build Android APK
+      - name: Export Android APK
         shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.project.outputs.path }}
         run: |
           mkdir -p build
 
-          godot/Godot_v4.3-stable_linux.x86_64 \
-            --headless \
+          godot --headless \
             --path "$PROJECT_DIR" \
             --export-debug \
             "Android" \
             "$GITHUB_WORKSPACE/build/DESTRUCTION-ULTIMATE-1.0.0.apk"
 
       - name: Verify APK
+        shell: bash
         run: |
           test -s build/DESTRUCTION-ULTIMATE-1.0.0.apk
           ls -lh build/DESTRUCTION-ULTIMATE-1.0.0.apk
 
-      - name: Upload Android APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: DESTRUCTION-ULTIMATE-1.0.0-ANDROID
